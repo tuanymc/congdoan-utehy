@@ -9,6 +9,7 @@ import {
   Query,
   Req,
   Res,
+  StreamableFile,
   UploadedFiles,
   UseGuards,
   UseInterceptors
@@ -42,6 +43,21 @@ export class AdminOfficialDocumentsController {
   @Get()
   list(@Query() query: QueryOfficialDocumentsDto): Promise<PaginatedResult<OfficialDocumentListItemDto>> {
     return this.officialDocumentsService.list(query);
+  }
+
+  // Đặt TRƯỚC @Get(":id") — nếu để sau thì "export.xlsx" bị ":id" nuốt.
+  @RequirePermissions("document:view")
+  @Get("export.xlsx")
+  async exportXlsx(
+    @Query() query: QueryOfficialDocumentsDto,
+    @Res({ passthrough: true }) res: Response
+  ): Promise<StreamableFile> {
+    const { buffer, fileName } = await this.officialDocumentsService.exportToXlsx(query);
+    res.set({
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${fileName}"`
+    });
+    return new StreamableFile(buffer);
   }
 
   @RequirePermissions("document:view")

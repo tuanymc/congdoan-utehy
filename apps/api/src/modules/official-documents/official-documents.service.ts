@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { findAttachmentPhysicalPath, resolveAttachmentPhysicalPath } from "../../common/utils/attachment-path";
 import { envDirOrProduction, PRODUCTION_DIRS } from "../../common/utils/env-dir";
 import { randomUUID } from "node:crypto";
+import ExcelJS from "exceljs";
 import type {
   DocumentDirection,
   DocumentStatus,
@@ -135,6 +136,32 @@ function toPublicDetail(d: DocumentWithRelations): PublicOfficialDocumentDetailD
   };
 }
 
+const DIRECTION_LABEL: Record<DocumentDirection, string> = {
+  DRAFT: "Dự thảo",
+  OUTGOING: "Công văn đi",
+  INCOMING: "Công văn đến"
+};
+
+const STATUS_LABEL: Record<DocumentStatus, string> = {
+  SAVE_DRAFT: "Lưu nháp",
+  SEND_DRAFT: "Nháp đã gửi",
+  WAIT_PUBLISH: "Chờ phát hành",
+  PUBLISHED: "Đã phát hành",
+  PROCESSED: "Đã xử lý",
+  PROCESSING: "Đang xử lý",
+  SEND_AGAIN: "Gửi lại"
+};
+
+function formatViDate(value: Date | null): string {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("vi-VN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Asia/Ho_Chi_Minh"
+  }).format(value);
+}
+
 function issuedAtRange(issuedFrom?: string, issuedTo?: string): Prisma.DateTimeFilter | undefined {
   if (!issuedFrom && !issuedTo) return undefined;
   const filter: Prisma.DateTimeFilter = {};
@@ -208,20 +235,7 @@ export class OfficialDocumentsService {
   ): Promise<PaginatedResult<OfficialDocumentListItemDto>> {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
-    const where: Prisma.OfficialDocumentWhereInput = {
-      ...(query.documentTypeId ? { documentTypeId: query.documentTypeId } : {}),
-      ...(query.direction ? { direction: query.direction } : {}),
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { title: { contains: query.search } },
-              { documentNumber: { contains: query.search } },
-              { content: { contains: query.search } }
-            ]
-          }
-        : {})
-    };
+    const where = this.adminListWhere(query);
 
     const [total, documents] = await Promise.all([
       this.prisma.officialDocument.count({ where }),
@@ -236,6 +250,82 @@ export class OfficialDocumentsService {
     ]);
 
     return { items: documents.map(toListItem), total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+  }
+
+  /** Xuất toàn bộ công văn khớp bộ lọc màn quản trị (không phân trang) ra .xlsx. */
+  async exportToXlsx(
+    query: PaginationQuery & { documentTypeId?: string; direction?: DocumentDirection; status?: DocumentStatus }
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const documents = await this.prisma.officialDocument.findMany({
+      where: this.adminListWhere(query),
+      select: listItemSelect,
+      orderBy: adminListOrderBy
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Hệ thống quản trị Công đoàn HYUTE";
+    workbook.created = new Date();
+
+    const sheetName = query.direction ? DIRECTION_LABEL[query.direction] : "Công văn";
+    const sheet = workbook.addWorksheet(sheetName.slice(0, 31));
+    sheet.columns = [
+      { header: "STT", key: "stt", width: 6 },
+      { header: "Ngày ban hành", key: "issuedAt", width: 16 },
+      { header: "Loại công văn", key: "documentType", width: 28 },
+      { header: "Số công văn", key: "documentNumber", width: 22 },
+      { header: "Tiêu đề", key: "title", width: 50 },
+      { header: "Hướng", key: "direction", width: 16 },
+      { header: "Trạng thái", key: "status", width: 18 },
+      { header: "Đơn vị phát hành", key: "issuingOfficeName", width: 28 },
+      { header: "Hiển thị", key: "isPublic", width: 12 },
+      { header: "Ngày tạo", key: "createdAt", width: 16 }
+    ];
+
+    documents.forEach((doc, index) => {
+      sheet.addRow({
+        stt: index + 1,
+        issuedAt: formatViDate(doc.issuedAt),
+        documentType: doc.documentType.name,
+        documentNumber: doc.documentNumber ?? "",
+        title: doc.title,
+        direction: DIRECTION_LABEL[doc.direction as DocumentDirection] ?? doc.direction,
+        status: STATUS_LABEL[doc.status as DocumentStatus] ?? doc.status,
+        issuingOfficeName: doc.issuingOfficeName ?? "",
+        isPublic: doc.isPublic ? "Công khai" : "Nội bộ",
+        createdAt: formatViDate(doc.createdAt)
+      });
+    });
+
+    sheet.getRow(1).font = { bold: true };
+    sheet.views = [{ state: "frozen", ySplit: 1 }];
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columns.length } };
+
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    const suffix = query.direction === "INCOMING" ? "den" : query.direction === "OUTGOING" ? "di" : "tat-ca";
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      fileName: `cong-van-${suffix}-${new Date().toISOString().slice(0, 10)}.xlsx`
+    };
+  }
+
+  private adminListWhere(
+    query: PaginationQuery & { documentTypeId?: string; direction?: DocumentDirection; status?: DocumentStatus }
+  ): Prisma.OfficialDocumentWhereInput {
+    const search = query.search?.trim();
+    return {
+      ...(query.documentTypeId ? { documentTypeId: query.documentTypeId } : {}),
+      ...(query.direction ? { direction: query.direction } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(search
+        ? {
+            OR: [
+              { title: { contains: search } },
+              { documentNumber: { contains: search } },
+              { content: { contains: search } }
+            ]
+          }
+        : {})
+    };
   }
 
   async findOne(id: string): Promise<OfficialDocumentDetailDto> {

@@ -10,6 +10,8 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { ConfirmDeleteDialog } from "../../components/common/ConfirmDeleteDialog";
+import { pushToast } from "../../components/common/toast-store";
+import { apiFetchBlob } from "../../lib/api-client";
 import { cn } from "../../components/ui/utils";
 import {
   DIRECTION_LABEL,
@@ -49,6 +51,7 @@ export function OfficialDocumentList({ purpose = "documents" }: { purpose?: Offi
   const [status, setStatus] = useState<DocumentStatus | "ALL">("ALL");
   const [documentTypeId, setDocumentTypeId] = useState<string>("ALL");
   const [deleteTarget, setDeleteTarget] = useState<OfficialDocumentListItemDto | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 400);
@@ -88,6 +91,36 @@ export function OfficialDocumentList({ purpose = "documents" }: { purpose?: Offi
     setCurrent(1);
   }
 
+  async function handleExport() {
+    setIsExporting(true);
+    try {
+      const query = new URLSearchParams();
+      if (debouncedSearch) query.set("search", debouncedSearch);
+      if (isForms && formsType) {
+        query.set("documentTypeId", formsType.id);
+      } else {
+        query.set("direction", direction);
+        if (status !== "ALL") query.set("status", status);
+        if (documentTypeId !== "ALL") query.set("documentTypeId", documentTypeId);
+      }
+      const { blob, fileName } = await apiFetchBlob(`/admin/official-documents/export.xlsx?${query.toString()}`);
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      pushToast({
+        variant: "error",
+        message: "Không xuất được file Excel",
+        description: error instanceof Error ? error.message : "Vui lòng thử lại sau."
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
   function handleConfirmDelete() {
     if (!deleteTarget) return;
     deleteDocument(
@@ -107,12 +140,17 @@ export function OfficialDocumentList({ purpose = "documents" }: { purpose?: Offi
               : `Tổng cộng ${total} ${direction === "INCOMING" ? "công văn đến" : "công văn đi"}.`}
           </p>
         </div>
-        <Button
-          onClick={() => navigate(isForms ? `${listBase}/create` : `${listBase}/create?direction=${direction}`)}
-          disabled={isForms && !formsType}
-        >
-          {isForms ? "Thêm biểu mẫu" : "Thêm công văn"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => void handleExport()} disabled={isExporting || !filtersReady}>
+            {isExporting ? "Đang xuất..." : "Xuất Excel"}
+          </Button>
+          <Button
+            onClick={() => navigate(isForms ? `${listBase}/create` : `${listBase}/create?direction=${direction}`)}
+            disabled={isForms && !formsType}
+          >
+            {isForms ? "Thêm biểu mẫu" : "Thêm công văn"}
+          </Button>
+        </div>
       </div>
 
       {isForms && typesResult && !formsType ? (
