@@ -346,9 +346,9 @@ function ScoreTable({
   onSave?: (itemId: string) => void;
 }) {
   return (
-    <div className="max-h-[calc(100vh-18rem)] overflow-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-lg border">
       <table className="w-full text-sm">
-        <thead className="sticky top-0 z-10 bg-muted">
+        <thead className="bg-muted/50">
           <tr>
             <th className="p-2 text-left">Tiêu chí</th>
             <th className="p-2">CĐBP</th>
