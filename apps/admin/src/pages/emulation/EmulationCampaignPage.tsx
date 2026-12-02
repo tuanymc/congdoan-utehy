@@ -145,17 +145,19 @@ export function EmulationCampaignPage() {
 
   if (!detail) return <p className="text-muted-foreground">{error ?? "Đang tải..."}</p>;
 
+  const selectClass = "rounded-md border bg-background px-2 py-1.5 text-sm";
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{detail.campaign.year} — {detail.campaign.name}</h1>
-          <p className="text-sm text-muted-foreground">Hạn nộp công đoàn bộ phận: {formatWhen(detail.campaign.departmentDeadline)}</p>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold">{detail.campaign.year} — {detail.campaign.name}</h1>
+          <p className="text-xs text-muted-foreground">Hạn nộp công đoàn bộ phận: {formatWhen(detail.campaign.departmentDeadline)}</p>
         </div>
-        <label className="text-sm">
+        <label className="flex items-center gap-2 text-sm">
           Trạng thái đợt
           <select
-            className="ml-2 rounded-md border px-3 py-2"
+            className={selectClass}
             value={detail.campaign.status}
             onChange={(event) =>
               void run(() =>
@@ -174,109 +176,139 @@ export function EmulationCampaignPage() {
       </div>
       {error ? <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
 
-      <div className="grid gap-2 md:grid-cols-3">
+      <div className="flex gap-2 overflow-x-auto">
         {detail.quota.lines.map((line) => (
-          <div key={line.code} className={`rounded-md border p-3 text-sm ${line.exceeded ? "border-destructive" : ""}`}>
-            <p className="font-medium">{line.label}</p>
-            <p>{line.used} / {line.cap ?? "—"}</p>
+          <div key={line.code} title={line.label} className={`shrink-0 rounded-md border px-2 py-1 text-xs ${line.exceeded ? "border-destructive text-destructive" : ""}`}>
+            <span className="text-muted-foreground">{line.label}</span>
+            <span className="ml-2 font-semibold">{line.used}/{line.cap ?? "—"}</span>
           </div>
         ))}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {(["score", "nominate", "council", "decision", "upper", "history"] as Tab[]).map((item) => (
-          <Button key={item} variant={tab === item ? "default" : "outline"} size="sm" onClick={() => setTab(item)}>
-            {TAB_LABEL[item]}
-          </Button>
-        ))}
-      </div>
+      <div className="grid items-start gap-3 lg:grid-cols-[12.5rem_minmax(0,1fr)]">
+        <nav className="flex gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1 lg:sticky lg:top-4 lg:flex-col" aria-label="Chức năng đợt thi đua">
+          {(["score", "nominate", "council", "decision", "upper", "history"] as Tab[]).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setTab(item)}
+              className={`shrink-0 rounded-md px-3 py-2 text-left text-sm font-medium lg:w-full ${
+                tab === item ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {TAB_LABEL[item]}
+            </button>
+          ))}
+        </nav>
 
-      {tab === "score" && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-3">
-            <select className="rounded-md border px-3 py-2" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
-              {detail.assessments.map((row) => (
-                <option key={row.departmentId} value={row.departmentId}>
-                  {row.departmentName} — {row.status ? STATUS_LABEL[row.status] : "Chưa mở phiếu"}
-                </option>
-              ))}
-            </select>
-            <select className="rounded-md border px-3 py-2" value={groupId} onChange={(event) => setGroupId(event.target.value)}>
-              <option value="MISSING">Tổng hợp minh chứng còn thiếu</option>
-              {groups.map((group) => (
-                <option key={group.id} value={group.id}>{group.code}. {group.title} (tối đa {group.maxPoints})</option>
-              ))}
-            </select>
-            <select className="rounded-md border px-3 py-2" value={reportForm} onChange={(event) => setReportForm(event.target.value as ReportForm)}>
-              {REPORT_FORMS.map((form) => (
-                <option key={form.id} value={form.id}>{form.label}</option>
-              ))}
-            </select>
-            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("docx")}>Word</Button>
-            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("xlsx")}>Excel</Button>
-            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("pdf")}>PDF</Button>
-          </div>
-          {assessment ? (
-            <p className="text-sm">
-              Tự chấm {assessment.selfTotal ?? 0} điểm. Ban chấm {assessment.boardTotal ?? "chưa đủ"}.{" "}
-              {assessment.classification ? CLASS_LABEL[assessment.classification] : ""}
-              {assessment.returnedReason ? ` Ghi chú trả hồ sơ: ${assessment.returnedReason}` : ""}
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground">Đơn vị chưa mở phiếu chấm.</p>
-          )}
-          <ScoreTable
-            leaves={visibleLeaves}
-            assessment={assessment}
-            drafts={scores}
-            onChange={(itemId, patch) =>
-              setScores((current) => {
-                const prev = current[itemId] ?? { boardScore: "", boardNote: "" };
-                return {
-                  ...current,
-                  [itemId]: {
-                    boardScore: patch.boardScore ?? prev.boardScore,
-                    boardNote: patch.boardNote ?? prev.boardNote
-                  }
-                };
-              })
-            }
-            onSave={(itemId) =>
-              assessment
-                ? run(async () => {
-                    const draft = scores[itemId] ?? { boardScore: "", boardNote: "" };
-                    await apiFetch(`/admin/emulation/assessments/${assessment.id}/scores/${itemId}`, {
-                      method: "PATCH",
-                      body: {
-                        boardScore: draft.boardScore === "" ? null : Number(draft.boardScore),
-                        boardNote: draft.boardNote
+        <div className="min-w-0">
+          {tab === "score" && (
+            <section className="flex flex-col gap-3">
+              <div className="grid gap-3 rounded-lg border p-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Phiếu đơn vị</p>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+                      Công đoàn bộ phận
+                      <select className={selectClass} value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
+                        {detail.assessments.map((row) => (
+                          <option key={row.departmentId} value={row.departmentId}>
+                            {row.departmentName} — {row.status ? STATUS_LABEL[row.status] : "Chưa mở phiếu"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+                      Nhóm tiêu chí
+                      <select className={selectClass} value={groupId} onChange={(event) => setGroupId(event.target.value)}>
+                        <option value="MISSING">Tổng hợp minh chứng còn thiếu</option>
+                        {groups.map((group) => (
+                          <option key={group.id} value={group.id}>{group.code}. {group.title} (tối đa {group.maxPoints})</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {assessment ? (
+                    <p className="text-sm">
+                      Tự chấm {assessment.selfTotal ?? 0} điểm. Ban chấm {assessment.boardTotal ?? "chưa đủ"}.
+                      {assessment.classification ? ` ${CLASS_LABEL[assessment.classification]}` : ""}
+                      {assessment.returnedReason ? ` Trả hồ sơ: ${assessment.returnedReason}` : ""}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Đơn vị chưa mở phiếu chấm.</p>
+                  )}
+                  {assessment ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" onClick={() => {
+                        const reason = window.prompt("Lý do trả hồ sơ");
+                        if (reason) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/return`, { method: "POST", body: { reason } }));
+                      }}>Trả hồ sơ</Button>
+                      <Button size="sm" onClick={() => void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/accept`, { method: "POST" }))}>Tiếp nhận</Button>
+                      <Button size="sm" variant="outline" onClick={() => {
+                        const reopenedUntil = window.prompt("Mở lại đến ngày (YYYY-MM-DD)");
+                        if (reopenedUntil) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: new Date(reopenedUntil).toISOString() } }));
+                      }}>Mở lại sau hạn</Button>
+                    </div>
+                  ) : null}
+                </div>
+                <div className="flex flex-col gap-2 border-t pt-3 lg:border-l lg:border-t-0 lg:pl-3 lg:pt-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Xuất biểu mẫu</p>
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    Biểu mẫu
+                    <select className={selectClass} value={reportForm} onChange={(event) => setReportForm(event.target.value as ReportForm)}>
+                      {REPORT_FORMS.map((form) => (
+                        <option key={form.id} value={form.id}>{form.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("docx")}>Word</Button>
+                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("xlsx")}>Excel</Button>
+                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("pdf")}>PDF</Button>
+                  </div>
+                </div>
+              </div>
+              <ScoreTable
+                leaves={visibleLeaves}
+                assessment={assessment}
+                drafts={scores}
+                onChange={(itemId, patch) =>
+                  setScores((current) => {
+                    const prev = current[itemId] ?? { boardScore: "", boardNote: "" };
+                    return {
+                      ...current,
+                      [itemId]: {
+                        boardScore: patch.boardScore ?? prev.boardScore,
+                        boardNote: patch.boardNote ?? prev.boardNote
                       }
-                    });
-                  }, draftSavedMessage(scores[itemId]?.boardScore))
-                : undefined
-            }
-          />
-          {assessment ? (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => {
-                const reason = window.prompt("Lý do trả hồ sơ");
-                if (reason) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/return`, { method: "POST", body: { reason } }));
-              }}>Trả hồ sơ</Button>
-              <Button onClick={() => void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/accept`, { method: "POST" }))}>Tiếp nhận</Button>
-              <Button variant="outline" onClick={() => {
-                const reopenedUntil = window.prompt("Mở lại đến ngày (YYYY-MM-DD)");
-                if (reopenedUntil) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: new Date(reopenedUntil).toISOString() } }));
-              }}>Mở lại sau hạn</Button>
-            </div>
-          ) : null}
-        </section>
-      )}
+                    };
+                  })
+                }
+                onSave={(itemId) =>
+                  assessment
+                    ? run(async () => {
+                        const draft = scores[itemId] ?? { boardScore: "", boardNote: "" };
+                        await apiFetch(`/admin/emulation/assessments/${assessment.id}/scores/${itemId}`, {
+                          method: "PATCH",
+                          body: {
+                            boardScore: draft.boardScore === "" ? null : Number(draft.boardScore),
+                            boardNote: draft.boardNote
+                          }
+                        });
+                      }, draftSavedMessage(scores[itemId]?.boardScore))
+                    : undefined
+                }
+              />
+            </section>
+          )}
 
-      {tab === "nominate" && <NominationPanel detail={detail} onRun={run} />}
-      {tab === "council" && <CouncilPanel detail={detail} onRun={run} />}
-      {tab === "decision" && <DecisionPanel detail={detail} onRun={run} />}
-      {tab === "upper" && <UpperPanel detail={detail} onRun={run} />}
-      {tab === "history" && <HistoryPanel detail={detail} onRun={run} />}
+          {tab === "nominate" && <NominationPanel detail={detail} onRun={run} />}
+          {tab === "council" && <CouncilPanel detail={detail} onRun={run} />}
+          {tab === "decision" && <DecisionPanel detail={detail} onRun={run} />}
+          {tab === "upper" && <UpperPanel detail={detail} onRun={run} />}
+          {tab === "history" && <HistoryPanel detail={detail} onRun={run} />}
+        </div>
+      </div>
     </div>
   );
 }
@@ -314,9 +346,9 @@ function ScoreTable({
   onSave?: (itemId: string) => void;
 }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="max-h-[calc(100vh-18rem)] overflow-auto rounded-lg border">
       <table className="w-full text-sm">
-        <thead className="bg-muted/50">
+        <thead className="sticky top-0 z-10 bg-muted">
           <tr>
             <th className="p-2 text-left">Tiêu chí</th>
             <th className="p-2">CĐBP</th>
