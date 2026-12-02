@@ -14,5 +14,6 @@ export * from "./ai-tool-resource";
 export * from "./survey";
 export * from "./public-service";
 export * from "./legal-education";
+export * from "./emulation";
 export * from "./dashboard";
 export * from "./upload";

@@ -64,6 +64,8 @@ import { LegalEducationCampaignForm } from "./pages/legal-education/LegalEducati
 import { LegalEducationMaterialsPage } from "./pages/legal-education/LegalEducationMaterialsPage";
 import { LegalEducationQuestionsPage } from "./pages/legal-education/LegalEducationQuestionsPage";
 import { LegalEducationResultsPage } from "./pages/legal-education/LegalEducationResultsPage";
+import { EmulationCampaignList } from "./pages/emulation/EmulationCampaignList";
+import { EmulationCampaignPage } from "./pages/emulation/EmulationCampaignPage";
 
 // Deploy làm sub-application "/admin" trên cùng domain với trang công khai (xem
 // deploy/HUONG_DAN_CHAY_THU_SQLSERVER_IIS_PM2.md) — router phải biết trước "/admin" để các link nội
@@ -225,6 +227,12 @@ export function App() {
             create: "/legal-education-campaigns/create",
             edit: "/legal-education-campaigns/edit/:id",
             meta: { label: "Phổ biến pháp luật" }
+          },
+          {
+            name: "emulation-campaigns",
+            list: "/emulation-campaigns",
+            show: "/emulation-campaigns/:id",
+            meta: { label: "Thi đua khen thưởng" }
           }
         ]}
         options={{
@@ -515,6 +523,18 @@ export function App() {
               <Route path=":id/materials" element={<LegalEducationMaterialsPage />} />
               <Route path=":id/questions" element={<LegalEducationQuestionsPage />} />
               <Route path=":id/results" element={<LegalEducationResultsPage />} />
+            </Route>
+
+            <Route
+              path="/emulation-campaigns"
+              element={
+                <RequireDocumentAccess>
+                  <Outlet />
+                </RequireDocumentAccess>
+              }
+            >
+              <Route index element={<EmulationCampaignList />} />
+              <Route path=":id" element={<EmulationCampaignPage />} />
             </Route>
 
             <Route

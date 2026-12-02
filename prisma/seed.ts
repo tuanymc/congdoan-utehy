@@ -14,6 +14,7 @@ import { PUBLIC_SERVICE_LINK_SEED, PUBLIC_SERVICE_PROCEDURE_SEED, toProcedureRec
 import { seedUnionSatisfactionSurvey } from "./seed-survey-content";
 import { seedLegalEducationQ3_2026 } from "./seed-legal-education-q3-2026";
 import { seedLegalEducationQ4_2026 } from "./seed-legal-education-q4-2026";
+import { seedEmulation } from "./seed-emulation";
 
 const prisma = new PrismaClient();
 
@@ -48,7 +49,8 @@ const PERMISSION_SEED = [
   "publicservicelink",
   "publicservicesupportrequest",
   "publicservicenotice",
-  "legaleducation"
+  "legaleducation",
+  "emulation"
 ].flatMap((module) =>
   ["view", "create", "update", "delete"].map((action) => ({
     key: `${module}:${action}`,
@@ -56,6 +58,8 @@ const PERMISSION_SEED = [
     action
   }))
 );
+
+PERMISSION_SEED.push({ key: "emulation:approve", module: "emulation", action: "approve" });
 
 // post/category/homeslide/unionmember/uniondepartment đều có route công khai riêng (không qua
 // permission này) nên MEMBER không cần "view" ở đây để xem — danh sách này chỉ ảnh hưởng việc MEMBER
@@ -135,12 +139,23 @@ async function main() {
     "publicservicelink",
     "publicservicesupportrequest",
     "publicservicenotice",
-    "legaleducation"
+    "legaleducation",
+    "emulation"
   ];
   const clerkDocumentPermissions = await prisma.permission.findMany({
     where: { module: { in: clerkManagedModules }, action: { in: ["view", "create", "update"] } }
   });
   for (const perm of clerkDocumentPermissions) {
+    await prisma.rolePermission.upsert({
+      where: { roleId_permissionId: { roleId: clerkRoleId, permissionId: perm.id } },
+      update: {},
+      create: { roleId: clerkRoleId, permissionId: perm.id }
+    });
+  }
+  const clerkApprove = await prisma.permission.findMany({
+    where: { module: "emulation", action: "approve" }
+  });
+  for (const perm of clerkApprove) {
     await prisma.rolePermission.upsert({
       where: { roleId_permissionId: { roleId: clerkRoleId, permissionId: perm.id } },
       update: {},
@@ -420,6 +435,9 @@ async function main() {
 
   console.log("Seeding phổ biến pháp luật Quý IV/2026 (tài liệu công khai, ngân hàng câu hỏi nhập sau)...");
   await seedLegalEducationQ4_2026(prisma);
+
+  console.log("Seeding thi đua khen thưởng năm 2026...");
+  await seedEmulation(prisma);
 
   console.log("Done. Tài khoản admin mặc định:", adminEmail, "(đổi mật khẩu ngay sau lần đăng nhập đầu tiên)");
 }

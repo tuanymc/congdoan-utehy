@@ -64,7 +64,8 @@ type ResourceName =
   | "public-service-notices"
   | "public-service-support-requests"
   | "legal-education-campaigns"
-  | "union-member-profile-change-requests";
+  | "union-member-profile-change-requests"
+  | "emulation-campaigns";
 
 /** Resource nhỏ, không phân trang ở BE — getList trả về toàn bộ mảng (giống "categories"/"document-types"). */
 const UNPAGINATED_RESOURCES: ResourceName[] = [
@@ -82,7 +83,8 @@ const UNPAGINATED_RESOURCES: ResourceName[] = [
   "public-service-notices",
   "public-service-support-requests",
   "legal-education-campaigns",
-  "union-member-profile-change-requests"
+  "union-member-profile-change-requests",
+  "emulation-campaigns"
 ];
 
 interface ResourcePaths {
@@ -234,6 +236,13 @@ const RESOURCE_PATHS: Record<ResourceName, ResourcePaths> = {
     create: "/admin/public-service-support-requests",
     update: (id) => `/admin/public-service-support-requests/${id}`,
     remove: (id) => `/admin/public-service-support-requests/${id}`
+  },
+  "emulation-campaigns": {
+    list: "/admin/emulation/campaigns",
+    one: (id) => `/admin/emulation/campaigns/${id}`,
+    create: "/admin/emulation/campaigns",
+    update: (id) => `/admin/emulation/campaigns/${id}`,
+    remove: (id) => `/admin/emulation/campaigns/${id}`
   },
   "legal-education-campaigns": {
     list: "/admin/legal-education/campaigns",

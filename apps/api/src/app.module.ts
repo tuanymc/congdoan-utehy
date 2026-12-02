@@ -22,6 +22,7 @@ import { AiToolsModule } from "./modules/ai-tools/ai-tools.module";
 import { SurveysModule } from "./modules/surveys/surveys.module";
 import { PublicServicesModule } from "./modules/public-services/public-services.module";
 import { LegalEducationModule } from "./modules/legal-education/legal-education.module";
+import { EmulationModule } from "./modules/emulation/emulation.module";
 import { UploadsModule } from "./modules/uploads/uploads.module";
 import { clientIp } from "./common/utils/client-ip";
 
@@ -64,6 +65,7 @@ function configEnvFilePaths(): string[] {
     SurveysModule,
     PublicServicesModule,
     LegalEducationModule,
+    EmulationModule,
     UploadsModule
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }]

@@ -27,6 +27,7 @@ import { UploadsModule } from "../uploads/uploads.module";
     MeDepartmentMembersController,
     AdminUnionMemberProfileChangeRequestsController
   ],
+  exports: [DepartmentMembersService],
   providers: [
     UnionDepartmentsService,
     UnionMembersService,

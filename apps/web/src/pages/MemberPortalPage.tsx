@@ -35,6 +35,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DepartmentMembersPanel } from "./DepartmentMembersPanel";
+import { EmulationPanel } from "./EmulationPanel";
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: "Quản trị viên",
@@ -608,7 +609,7 @@ function isVisibleDepartmentChair(member: MyUnionMemberDto | null): boolean {
 
 export function MemberPortalPage() {
   const { user } = useAuth();
-  const [tab, setTab] = useState<"profile" | "security" | "department">("profile");
+  const [tab, setTab] = useState<"profile" | "security" | "department" | "emulation">("profile");
   const [member, setMember] = useState<MyUnionMemberDto | null>(null);
   const [departmentScope, setDepartmentScope] = useState<DepartmentMemberScopeDto | null>(null);
   const [notLinked, setNotLinked] = useState(false);
@@ -714,6 +715,16 @@ export function MemberPortalPage() {
             <Lock className="size-4" />
             Bảo mật
           </button>
+          <button
+            type="button"
+            onClick={() => setTab("emulation")}
+            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors sm:flex-none sm:px-4 ${
+              tab === "emulation" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <GraduationCap className="size-4" />
+            Thi đua
+          </button>
           {canManageDepartment ? (
             <button
               type="button"
@@ -728,7 +739,9 @@ export function MemberPortalPage() {
           ) : null}
         </div>
 
-        {tab === "profile" ? (
+        {tab === "emulation" ? (
+          <EmulationPanel />
+        ) : tab === "profile" ? (
           <ProfilePanel
             member={member}
             notLinked={notLinked}

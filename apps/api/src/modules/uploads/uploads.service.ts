@@ -45,6 +45,7 @@ const ALLOWED_DOCUMENT_EXTS = new Set([".pdf", ".doc", ".docx"]);
 const ADMIN_UPLOADS_SUBDIR = "admin-uploads";
 const MEMBER_UPLOADS_SUBDIR = "member-uploads";
 const LEGAL_FILES_SUBDIR = "legal-education";
+const EMULATION_FILES_SUBDIR = "emulation";
 
 function sanitizeFileNameForDisk(name: string): string {
   const cleaned = name.replace(/[\\/]/g, "_").replace(/[^\w.-]+/g, "_");
@@ -95,6 +96,29 @@ export class UploadsService {
   /** Ảnh đoàn viên tự tải trên cổng /cong-doan-vien — thư mục riêng, chưa ghi vào danh bạ cho tới khi admin duyệt. */
   saveMemberImage(file: UploadedImageFile | undefined): UploadImageResponseDto {
     return this.saveImage(file, MEMBER_UPLOADS_SUBDIR);
+  }
+
+  /** Ảnh minh chứng thi đua — cùng cây /upload/images để IIS phục vụ tĩnh. */
+  saveEmulationImage(file: UploadedImageFile | undefined): UploadImageResponseDto {
+    return this.saveImage(file, EMULATION_FILES_SUBDIR);
+  }
+
+  /** PDF minh chứng hoặc hồ sơ ký số của thi đua khen thưởng. */
+  saveEmulationDocument(file: UploadedDocumentFile | undefined): UploadFileResponseDto {
+    if (!file) throw new BadRequestException("Chưa chọn file để tải lên.");
+    const originalExt = extname(file.originalname).toLowerCase();
+    if (file.mimetype !== "application/pdf" && originalExt !== ".pdf") {
+      throw new BadRequestException("Hồ sơ thi đua chỉ nhận file PDF.");
+    }
+    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+      throw new BadRequestException(`File vượt quá giới hạn ${MAX_DOCUMENT_SIZE_BYTES / (1024 * 1024)}MB.`);
+    }
+    const baseName = sanitizeFileNameForDisk(file.originalname.replace(/\.[^.]+$/, ""));
+    const diskName = `${randomUUID()}-${baseName}.pdf`;
+    const targetDir = join(this.uploadImagesDir, "..", EMULATION_FILES_SUBDIR);
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(join(targetDir, diskName), file.buffer);
+    return { url: `/upload/${EMULATION_FILES_SUBDIR}/${diskName}`, fileName: file.originalname };
   }
 
   saveDocument(file: UploadedDocumentFile | undefined): UploadFileResponseDto {

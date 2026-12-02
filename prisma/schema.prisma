@@ -64,6 +64,11 @@ model User {
   /// Yêu cầu đổi hồ sơ mà tài khoản này đã duyệt/từ chối (admin/UNION_CLERK).
   profileChangeRequestsReviewed UnionMemberProfileChangeRequest[] @relation("ProfileChangeReviewedBy")
 
+  /// Điểm ban chấm trên từng tiêu chí thi đua.
+  boardAssessmentScores EmulationAssessmentScore[] @relation("BoardScoredBy")
+  emulationCouncilSeats EmulationCouncilMember[]
+  emulationReviewerAssignments EmulationReviewerAssignment[]
+
   /// Danh sách quản trị xếp createdAt giảm dần rồi lấy 10 dòng. Không có index thì SQL Server
   /// sort cả bảng users (mỗi công đoàn viên một tài khoản).
   @@index([createdAt(sort: Desc)])
@@ -430,6 +435,13 @@ model UnionDepartment {
   /// cao nhất), không thuộc bộ phận nào.
   committeeMembers UnionCommitteeMember[]
 
+  emulationAssessments EmulationDepartmentAssessment[]
+  emulationNominationsProposed EmulationNomination[] @relation("NominationProposer")
+  emulationNominationsAsSubject EmulationNomination[] @relation("NominationSubject")
+  emulationAwardBlocks EmulationAwardBlock[]
+  emulationPriorAwards EmulationPriorAward[]
+  emulationDecisionItems EmulationDecisionItem[]
+
   @@index([legacyCode])
   @@map("union_departments")
 }
@@ -488,6 +500,11 @@ model UnionMember {
 
   /// Yêu cầu tự cập nhật ảnh/chức vụ/trình độ — chờ admin duyệt rồi mới ghi vào các field công khai.
   profileChangeRequests UnionMemberProfileChangeRequest[]
+
+  emulationNominations EmulationNomination[]
+  emulationAwardBlocks EmulationAwardBlock[]
+  emulationPriorAwards EmulationPriorAward[]
+  emulationDecisionItems EmulationDecisionItem[]
 
   @@index([departmentId])
   @@index([legacyCode])
@@ -1346,6 +1363,413 @@ model LegalExamAttemptAnswer {
   @@index([attemptId])
   @@index([questionId])
   @@map("legal_exam_attempt_answers")
+}
+
+// ============================================================================
+// DOMAIN: EMULATION — thi đua khen thưởng
+// Trạng thái lưu VarChar vì SQL Server connector không hỗ trợ enum Prisma.
+// Khóa ngoại tới User / UnionMember / UnionDepartment dùng NoAction để tránh nhiều đường cascade.
+// ============================================================================
+
+model EmulationCampaign {
+  id                     String    @id @default(uuid())
+  year                   Int
+  name                   String
+  /// ANNUAL | CREATIVE_LABOR | THEMATIC | MEDAL
+  kind                   String    @db.VarChar(30)
+  /// DRAFT | OPEN | CLOSED | FINALIZED
+  status                 String    @default("DRAFT") @db.VarChar(20)
+  departmentDeadline     DateTime?
+  upperLevelDeadline     DateTime?
+  creativeLaborDeadline  DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  rubric               EmulationRubric?
+  assessments          EmulationDepartmentAssessment[]
+  nominations          EmulationNomination[]
+  council              EmulationCouncil?
+  decisions            EmulationDecision[]
+  upperSubmissions     EmulationUpperSubmission[]
+  reviewerAssignments  EmulationReviewerAssignment[]
+
+  @@unique([year, kind])
+  @@map("emulation_campaigns")
+}
+
+model EmulationRubric {
+  id         String @id @default(uuid())
+  campaignId String @unique
+  campaign   EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  items EmulationRubricItem[]
+
+  @@map("emulation_rubrics")
+}
+
+model EmulationRubricItem {
+  id         String  @id @default(uuid())
+  rubricId   String
+  rubric     EmulationRubric @relation(fields: [rubricId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  parentId   String?
+  parent     EmulationRubricItem?  @relation("RubricItemTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children   EmulationRubricItem[] @relation("RubricItemTree")
+  code       String
+  title      String  @db.NVarChar(Max)
+  guidance   String? @db.NVarChar(Max)
+  maxPoints  Decimal @db.Decimal(6, 2)
+  /// NONE | IMAGE | PDF | BOTH
+  evidenceRequired String @default("NONE") @db.VarChar(10)
+  sortOrder  Int     @default(0)
+
+  scores               EmulationAssessmentScore[]
+  reviewerAssignments  EmulationReviewerAssignment[]
+
+  @@unique([rubricId, code])
+  @@index([rubricId, parentId])
+  @@map("emulation_rubric_items")
+}
+
+model EmulationDepartmentAssessment {
+  id             String    @id @default(uuid())
+  campaignId     String
+  campaign       EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  departmentId   String
+  department     UnionDepartment @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// DRAFT | SUBMITTED | RETURNED | SCORED | ACCEPTED
+  status         String    @default("DRAFT") @db.VarChar(20)
+  meetingDate    DateTime?
+  attendeesCount Int?
+  rosterCount    Int?
+  quorumMet      Boolean   @default(false)
+  summaryText    String?   @db.NVarChar(Max)
+  limitationText String?   @db.NVarChar(Max)
+  directionText  String?   @db.NVarChar(Max)
+  returnedReason String?   @db.NVarChar(Max)
+  /// TOT | HOAN_THANH | KHONG — theo tổng điểm ban chấm
+  classification String?   @db.VarChar(20)
+  selfTotal      Decimal?  @db.Decimal(7, 2)
+  boardTotal     Decimal?  @db.Decimal(7, 2)
+  /// Văn phòng mở lại sau hạn nộp.
+  reopenedUntil  DateTime?
+  submittedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  scores       EmulationAssessmentScore[]
+  dossierFiles EmulationDossierFile[]
+
+  @@unique([campaignId, departmentId])
+  @@index([campaignId, status])
+  @@map("emulation_department_assessments")
+}
+
+model EmulationAssessmentScore {
+  id                  String    @id @default(uuid())
+  assessmentId        String
+  assessment          EmulationDepartmentAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  rubricItemId        String
+  rubricItem          EmulationRubricItem @relation(fields: [rubricItemId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  selfScore           Decimal?  @db.Decimal(6, 2)
+  boardScore          Decimal?  @db.Decimal(6, 2)
+  boardNote           String?   @db.NVarChar(Max)
+  boardScoredByUserId String?
+  boardScoredBy       User?     @relation("BoardScoredBy", fields: [boardScoredByUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  boardScoredAt       DateTime?
+
+  evidence EmulationAssessmentEvidence[]
+
+  @@unique([assessmentId, rubricItemId])
+  @@index([rubricItemId])
+  @@map("emulation_assessment_scores")
+}
+
+model EmulationAssessmentEvidence {
+  id               String   @id @default(uuid())
+  scoreId          String
+  score            EmulationAssessmentScore @relation(fields: [scoreId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  /// IMAGE | PDF
+  kind             String   @db.VarChar(10)
+  fileUrl          String
+  fileName         String
+  uploadedByUserId String?
+  createdAt        DateTime @default(now())
+
+  @@index([scoreId])
+  @@map("emulation_assessment_evidence")
+}
+
+model EmulationAwardType {
+  id                      String  @id @default(uuid())
+  code                    String  @unique
+  name                    String
+  /// INDIVIDUAL | COLLECTIVE
+  subjectType             String  @db.VarChar(20)
+  /// SCHOOL | CDGD | TLD
+  level                   String  @db.VarChar(20)
+  /// COMPREHENSIVE | THEMATIC
+  track                   String  @default("COMPREHENSIVE") @db.VarChar(20)
+  countsSchoolQuota       Boolean @default(false)
+  countsUnitQuota         Boolean @default(false)
+  countsCertificateQuota  Boolean @default(false)
+  countsWomenQuota        Boolean @default(false)
+  checklistJson           String? @db.NVarChar(Max)
+  rulesJson               String? @db.NVarChar(Max)
+  sortOrder               Int     @default(0)
+
+  nominations   EmulationNomination[]
+  decisionItems EmulationDecisionItem[]
+  priorAwards   EmulationPriorAward[]
+
+  @@map("emulation_award_types")
+}
+
+model EmulationNomination {
+  id                   String  @id @default(uuid())
+  campaignId           String
+  campaign             EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  departmentId         String?
+  department           UnionDepartment? @relation("NominationProposer", fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// INDIVIDUAL | COLLECTIVE
+  subjectType          String  @db.VarChar(20)
+  memberId             String?
+  member               UnionMember? @relation(fields: [memberId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subjectDepartmentId  String?
+  subjectDepartment    UnionDepartment? @relation("NominationSubject", fields: [subjectDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  awardTypeId          String
+  awardType            EmulationAwardType @relation(fields: [awardTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// DEPARTMENT | STANDING_COMMITTEE
+  proposedBy           String  @default("DEPARTMENT") @db.VarChar(30)
+  quotaExempt          Boolean @default(false)
+  concurrentPosition   String?
+  isFemale             Boolean @default(false)
+  achievementSummary   String? @db.NVarChar(Max)
+  /// DRAFT | SUBMITTED | RETURNED | ELIGIBLE | INELIGIBLE | COUNCIL_PROPOSED | APPROVED | REJECTED | SUBMITTED_UPPER | UPPER_AWARDED | REVOKED
+  status               String  @default("DRAFT") @db.VarChar(30)
+  eligibilityNote      String? @db.NVarChar(Max)
+
+  facts        EmulationNominationFact?
+  dossierFiles EmulationDossierFile[]
+  councilItems EmulationCouncilSessionItem[]
+  decisionItems EmulationDecisionItem[]
+  upperLinks   EmulationUpperSubmissionNomination[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([campaignId, departmentId])
+  @@index([campaignId, status])
+  @@index([memberId])
+  @@map("emulation_nominations")
+}
+
+model EmulationNominationFact {
+  id                   String  @id @default(uuid())
+  nominationId         String  @unique
+  nomination           EmulationNomination @relation(fields: [nominationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  taskCompletionLevel  String? @db.VarChar(30)
+  innovationCount      Int     @default(0)
+  innovationNote       String? @db.NVarChar(Max)
+  unionSeniorityYears  Int?
+  disciplineFree       Boolean @default(true)
+
+  @@map("emulation_nomination_facts")
+}
+
+model EmulationAwardBlock {
+  id           String    @id @default(uuid())
+  memberId     String?
+  member       UnionMember? @relation(fields: [memberId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  departmentId String?
+  department   UnionDepartment? @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reason       String    @db.NVarChar(Max)
+  active       Boolean   @default(true)
+  blockedUntil DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([memberId])
+  @@index([departmentId])
+  @@map("emulation_award_blocks")
+}
+
+model EmulationDossierFile {
+  id                String   @id @default(uuid())
+  assessmentId      String?
+  assessment        EmulationDepartmentAssessment? @relation(fields: [assessmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  nominationId      String?
+  nomination        EmulationNomination? @relation(fields: [nominationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  upperSubmissionId String?
+  upperSubmission   EmulationUpperSubmission? @relation(fields: [upperSubmissionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// MEETING_MINUTES | AWARD_LIST | ACHIEVEMENT_REPORT | EVIDENCE | SIGNED_PDF | SUBMISSION | REVOCATION
+  kind              String   @db.VarChar(40)
+  fileUrl           String
+  fileName          String
+  digitallySigned   Boolean  @default(false)
+  uploadedByUserId  String?
+  createdAt         DateTime @default(now())
+
+  @@index([assessmentId])
+  @@index([nominationId])
+  @@map("emulation_dossier_files")
+}
+
+model EmulationCouncil {
+  id         String @id @default(uuid())
+  campaignId String @unique
+  campaign   EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  members  EmulationCouncilMember[]
+  sessions EmulationCouncilSession[]
+
+  @@map("emulation_councils")
+}
+
+model EmulationCouncilMember {
+  id        String  @id @default(uuid())
+  councilId String
+  council   EmulationCouncil @relation(fields: [councilId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  userId    String?
+  user      User?   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fullName  String
+  /// CHAIR | VICE | SECRETARY | MEMBER
+  roleTitle String  @db.VarChar(30)
+
+  @@index([councilId])
+  @@map("emulation_council_members")
+}
+
+model EmulationCouncilSession {
+  id             String   @id @default(uuid())
+  councilId      String
+  council        EmulationCouncil @relation(fields: [councilId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  heldAt         DateTime
+  minutesFileUrl String?
+  note           String?  @db.NVarChar(Max)
+
+  items EmulationCouncilSessionItem[]
+
+  @@index([councilId])
+  @@map("emulation_council_sessions")
+}
+
+model EmulationCouncilSessionItem {
+  id           String  @id @default(uuid())
+  sessionId    String
+  session      EmulationCouncilSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  nominationId String
+  nomination   EmulationNomination @relation(fields: [nominationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// PROPOSE_APPROVE | PROPOSE_REJECT | DEFER
+  result       String  @db.VarChar(20)
+  note         String? @db.NVarChar(Max)
+
+  @@unique([sessionId, nominationId])
+  @@index([nominationId])
+  @@map("emulation_council_session_items")
+}
+
+model EmulationDecision {
+  id                 String    @id @default(uuid())
+  campaignId         String?
+  campaign           EmulationCampaign? @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  number             String
+  signedDate         DateTime
+  /// BCH_TRUONG | BTV_CDGD | TLD
+  issuer             String    @db.VarChar(20)
+  fileUrl            String?
+  /// ACTIVE | REVOKED
+  status             String    @default("ACTIVE") @db.VarChar(20)
+  revocationReason   String?   @db.NVarChar(Max)
+  revocationFileUrl  String?
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  items EmulationDecisionItem[]
+
+  @@index([campaignId])
+  @@map("emulation_decisions")
+}
+
+model EmulationDecisionItem {
+  id           String  @id @default(uuid())
+  decisionId   String
+  decision     EmulationDecision @relation(fields: [decisionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  nominationId String?
+  nomination   EmulationNomination? @relation(fields: [nominationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  memberId     String?
+  member       UnionMember? @relation(fields: [memberId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  departmentId String?
+  department   UnionDepartment? @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  awardTypeId  String
+  awardType    EmulationAwardType @relation(fields: [awardTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subjectName  String
+
+  @@index([decisionId])
+  @@index([nominationId])
+  @@index([memberId])
+  @@index([departmentId])
+  @@map("emulation_decision_items")
+}
+
+model EmulationUpperSubmission {
+  id         String   @id @default(uuid())
+  campaignId String
+  campaign   EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// CDGD | TLD
+  target     String   @db.VarChar(10)
+  title      String
+  /// DRAFT | READY | SENT
+  status     String   @default("DRAFT") @db.VarChar(20)
+  note       String?  @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
+
+  files       EmulationDossierFile[]
+  nominations EmulationUpperSubmissionNomination[]
+
+  @@index([campaignId])
+  @@map("emulation_upper_submissions")
+}
+
+model EmulationUpperSubmissionNomination {
+  submissionId String
+  nominationId String
+  submission   EmulationUpperSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  nomination   EmulationNomination @relation(fields: [nominationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([submissionId, nominationId])
+  @@index([nominationId])
+  @@map("emulation_upper_submission_nominations")
+}
+
+model EmulationPriorAward {
+  id             String  @id @default(uuid())
+  year           Int
+  memberId       String?
+  member         UnionMember? @relation(fields: [memberId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  departmentId   String?
+  department     UnionDepartment? @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  awardTypeId    String
+  awardType      EmulationAwardType @relation(fields: [awardTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  decisionNumber String?
+  subjectName    String
+
+  @@index([year])
+  @@index([memberId])
+  @@index([departmentId])
+  @@map("emulation_prior_awards")
+}
+
+model EmulationReviewerAssignment {
+  id           String @id @default(uuid())
+  campaignId   String
+  campaign     EmulationCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  userId       String
+  user         User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rubricItemId String
+  rubricItem   EmulationRubricItem @relation(fields: [rubricItemId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([campaignId, userId, rubricItemId])
+  @@index([campaignId])
+  @@map("emulation_reviewer_assignments")
 }
 
 // ============================================================================
