@@ -294,7 +294,7 @@ function renderPdf(report: EmulationReportDocument): Promise<Buffer> {
 }
 
 function drawPdfTable(doc: PDFKit.PDFDocument, headers: string[], rows: string[][], regular: string, bold: string): void {
-  const widths = columnWidths(contentWidth(doc), headers.length);
+  const widths = columnWidths(doc, headers, rows, contentWidth(doc), regular, bold);
   paintRow(doc, headers, widths, bold, true);
   for (const row of rows) paintRow(doc, row, widths, regular, false);
 }
@@ -318,11 +318,35 @@ function paintRow(doc: PDFKit.PDFDocument, cells: string[], widths: number[], fo
   if (header) doc.fillColor("black");
 }
 
-function columnWidths(total: number, count: number): number[] {
-  if (count <= 1) return [total];
-  const first = Math.min(36, total / count);
-  const rest = (total - first) / (count - 1);
-  return [first, ...Array.from({ length: count - 1 }, () => rest)];
+function columnWidths(
+  doc: PDFKit.PDFDocument,
+  headers: string[],
+  rows: string[][],
+  total: number,
+  regular: string,
+  bold: string
+): number[] {
+  if (headers.length <= 1) return [total];
+  const pad = 12;
+  const measured = headers.map((header, index) => {
+    doc.font(bold).fontSize(9);
+    let width = doc.widthOfString(header || " ") + pad;
+    doc.font(regular).fontSize(9);
+    for (const row of rows) {
+      const text = row[index] ?? "";
+      if (text.length > 80) continue;
+      width = Math.max(width, doc.widthOfString(text || " ") + pad);
+    }
+    const hasLongText = rows.some((row) => (row[index] ?? "").length > 40);
+    return hasLongText ? 0 : width;
+  });
+  const flexCount = measured.filter((width) => width === 0).length;
+  const used = measured.reduce((sum, width) => sum + width, 0);
+  const leftover = Math.max(0, total - used);
+  const flexWidth = flexCount > 0 ? Math.max(120, leftover / flexCount) : 0;
+  const widths = measured.map((width) => (width === 0 ? flexWidth : width));
+  const sum = widths.reduce((item, width) => item + width, 0);
+  return widths.map((width) => (width * total) / sum);
 }
 
 function contentWidth(doc: PDFKit.PDFDocument): number {
