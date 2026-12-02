@@ -16,9 +16,9 @@ param(
   [ValidateSet("staging", "production")]
   [string]$Environment = "staging",
 
-  [string]$ApiSitePath = "C:\inetpub\congdoan\api",
-  [string]$WebSitePath = "C:\inetpub\congdoan\web",
-  [string]$AdminSitePath = "C:\inetpub\congdoan\admin",
+  [string]$ApiSitePath = "C:\inetpub\congdoan2026\api",
+  [string]$WebSitePath = "C:\inetpub\congdoan2026\web",
+  [string]$AdminSitePath = "C:\inetpub\congdoan2026\admin",
 
   # Real .env is NOT in the repo. Keep it on the server; this script only copies it.
   [string]$ApiEnvFile = "C:\inetpub\congdoan2026\shared\.env",
