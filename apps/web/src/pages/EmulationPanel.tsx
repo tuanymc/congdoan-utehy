@@ -8,8 +8,7 @@ const inputClass = "w-full rounded-md border bg-input-background px-3 py-2 text-
 export function EmulationPanel() {
   const [workspace, setWorkspace] = useState<EmulationDepartmentWorkspaceDto | null>(null);
   const [awards, setAwards] = useState<EmulationMyAwardDto[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [groupId, setGroupId] = useState("");
   const [selfScores, setSelfScores] = useState<Record<string, string>>({});
   const [awardTypeId, setAwardTypeId] = useState("");
@@ -29,16 +28,26 @@ export function EmulationPanel() {
     setAwards(mine);
     setWorkspace(data);
     if (data) {
+      const maxById = new Map(data.rubric.map((item) => [item.id, item.maxPoints]));
       const next: Record<string, string> = {};
-      for (const score of data.assessment.scores) next[score.rubricItemId] = score.selfScore == null ? "" : String(score.selfScore);
+      for (const score of data.assessment.scores) {
+        const max = maxById.get(score.rubricItemId);
+        next[score.rubricItemId] = score.selfScore == null ? (max == null ? "" : String(max)) : String(score.selfScore);
+      }
       setSelfScores(next);
       setAwardTypeId((current) => current || data.awardTypes[0]?.id || "");
     }
   }
 
   useEffect(() => {
-    reload().catch((err) => setError(err instanceof Error ? err.message : "Không tải được hồ sơ thi đua."));
+    reload().catch((err) => setToast({ tone: "err", text: err instanceof Error ? err.message : "Không tải được hồ sơ thi đua." }));
   }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const groups = useMemo(() => workspace?.rubric.filter((item) => !item.parentId) ?? [], [workspace]);
   const leaves = useMemo(() => {
@@ -49,21 +58,29 @@ export function EmulationPanel() {
   const editable = workspace != null && ["DRAFT", "RETURNED"].includes(workspace.assessment.status);
 
   async function act(action: () => Promise<unknown>, success: string) {
-    setError(null);
-    setMessage(null);
     try {
       await action();
       await reload();
-      setMessage(success);
+      setToast({ tone: "ok", text: success });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Không lưu được.");
+      setToast({ tone: "err", text: err instanceof ApiError ? err.message : "Không lưu được." });
     }
   }
 
   return (
     <div className="flex flex-col gap-6">
-      {error ? <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
-      {message ? <p className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm">{message}</p> : null}
+      {toast ? (
+        <div
+          role="status"
+          className={`fixed right-4 bottom-4 z-50 max-w-sm rounded-md border px-4 py-3 text-sm shadow-lg ${
+            toast.tone === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-destructive/30 bg-white text-destructive"
+          }`}
+        >
+          {toast.text}
+        </div>
+      ) : null}
 
       <section>
         <h2 className="text-lg font-semibold">Khen thưởng của tôi</h2>
@@ -128,7 +145,7 @@ export function EmulationPanel() {
               <thead className="bg-muted/40"><tr><th className="p-2 text-left">Tiêu chí</th><th className="p-2">Điểm</th><th className="p-2">Minh chứng</th><th className="p-2">Ban chấm</th></tr></thead>
               <tbody>
                 {leaves.map((item) => (
-                  <LeafRow key={item.id} item={item} workspace={workspace} editable={editable} value={selfScores[item.id] ?? ""} onChange={(value) => setSelfScores((current) => ({ ...current, [item.id]: value }))} onAct={act} />
+                  <LeafRow key={item.id} item={item} workspace={workspace} editable={editable} value={selfScores[item.id] ?? String(item.maxPoints)} onChange={(value) => setSelfScores((current) => ({ ...current, [item.id]: value }))} onAct={act} />
                 ))}
               </tbody>
             </table>
@@ -215,7 +232,25 @@ function LeafRow({
       <td className="p-2"><p className="font-medium">{item.code}. {item.title}</p><p className="text-muted-foreground">Tối đa {item.maxPoints}. {item.guidance}</p></td>
       <td className="p-2">
         <input className="w-20 rounded-md border px-2 py-1" value={value} disabled={!editable} onChange={(event) => onChange(event.target.value)} />
-        {editable ? <Button type="button" size="sm" className="mt-1" onClick={() => void onAct(() => apiFetch(`/me/emulation/assessments/${workspace.assessment.id}/scores/${item.id}`, { method: "PUT", body: { selfScore: value === "" ? null : Number(value) } }), "Đã lưu điểm.")}>Lưu</Button> : null}
+        {editable ? (
+          <Button
+            type="button"
+            size="sm"
+            className="mt-1"
+            onClick={() =>
+              void onAct(
+                () =>
+                  apiFetch(`/me/emulation/assessments/${workspace.assessment.id}/scores/${item.id}`, {
+                    method: "PUT",
+                    body: { selfScore: value === "" ? null : Number(value) }
+                  }),
+                value === "" ? "Đã xóa điểm tự chấm." : `Đã lưu ${value} điểm.`
+              )
+            }
+          >
+            Lưu
+          </Button>
+        ) : null}
       </td>
       <td className="p-2">
         <p>{images.length ? "Xem ảnh" : "Thiếu ảnh"} / {pdfs.length ? "Xem PDF" : "Thiếu PDF"}</p>
