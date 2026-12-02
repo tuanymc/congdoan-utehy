@@ -93,6 +93,16 @@ export interface CreateEmulationRubricItemRequest {
   sortOrder?: number;
 }
 
+export interface UpdateEmulationRubricItemRequest {
+  parentId?: string | null;
+  code?: string;
+  title?: string;
+  guidance?: string | null;
+  maxPoints?: number;
+  evidenceRequired?: EmulationEvidenceRequired;
+  sortOrder?: number;
+}
+
 export interface EmulationEvidenceDto {
   id: string;
   kind: EmulationEvidenceKind;

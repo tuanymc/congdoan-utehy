@@ -26,6 +26,7 @@ import {
   SaveEmulationCouncilDto,
   UpdateEmulationBoardScoreDto,
   UpdateEmulationCampaignDto,
+  UpdateEmulationRubricItemDto,
   UpdateEmulationUpperStatusDto
 } from "./dto/emulation.dto";
 
@@ -73,6 +74,18 @@ export class AdminEmulationController {
   @Post("campaigns/:id/rubric-items")
   addRubricItem(@Param("id") id: string, @Body() dto: CreateEmulationRubricItemDto) {
     return this.emulation.addRubricItem(id, dto);
+  }
+
+  @RequirePermissions("emulation:update")
+  @Patch("campaigns/:id/rubric-items/:itemId")
+  updateRubricItem(@Param("id") id: string, @Param("itemId") itemId: string, @Body() dto: UpdateEmulationRubricItemDto) {
+    return this.emulation.updateRubricItem(id, itemId, dto);
+  }
+
+  @RequirePermissions("emulation:update")
+  @Delete("campaigns/:id/rubric-items/:itemId")
+  removeRubricItem(@Param("id") id: string, @Param("itemId") itemId: string) {
+    return this.emulation.removeRubricItem(id, itemId);
   }
 
   @RequirePermissions("emulation:view")

@@ -56,6 +56,7 @@ import type {
   UpdateEmulationBoardScoreDto,
   UpdateEmulationCampaignDto,
   UpdateEmulationMeetingDto,
+  UpdateEmulationRubricItemDto,
   UpdateEmulationSelfScoreDto,
   UpdateEmulationUpperStatusDto
 } from "./dto/emulation.dto";
@@ -92,6 +93,28 @@ function parseRules(json: string | null): EmulationAwardRules | null {
 function leavesOf<T extends { id: string; parentId: string | null }>(items: T[]): T[] {
   const parentIds = new Set(items.map((item) => item.parentId).filter((id): id is string => Boolean(id)));
   return items.filter((item) => !parentIds.has(item.id) && items.some((other) => other.id === item.id));
+}
+
+function requireRubricText(value: string, message: string): string {
+  const text = value.trim();
+  if (!text) throw new BadRequestException(message);
+  return text;
+}
+
+function rethrowDuplicateRubricCode(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    throw new BadRequestException("Mã tiêu chí đã tồn tại trong đợt này.");
+  }
+  throw error;
+}
+
+function scoreLocksRubricItem(score: {
+  selfScore: { toString(): string } | number | null;
+  boardScore: { toString(): string } | number | null;
+  boardNote: string | null;
+  evidence: unknown[];
+}): boolean {
+  return num(score.selfScore) != null || num(score.boardScore) != null || Boolean(score.boardNote?.trim()) || score.evidence.length > 0;
 }
 
 @Injectable()
@@ -158,19 +181,69 @@ export class EmulationService {
 
   async addRubricItem(campaignId: string, dto: CreateEmulationRubricItemDto): Promise<EmulationRubricItemDto> {
     const rubric = await this.requireRubric(campaignId);
-    const row = await this.prisma.emulationRubricItem.create({
-      data: {
-        rubricId: rubric.id,
-        parentId: dto.parentId || null,
-        code: dto.code.trim(),
-        title: dto.title.trim(),
-        guidance: dto.guidance?.trim() || null,
-        maxPoints: dto.maxPoints,
-        evidenceRequired: dto.evidenceRequired ?? "NONE",
-        sortOrder: dto.sortOrder ?? 0
-      }
+    const code = requireRubricText(dto.code, "Cần nhập mã tiêu chí.");
+    const title = requireRubricText(dto.title, "Cần nhập tên tiêu chí.");
+    if (dto.parentId) await this.assertRubricParent(campaignId, null, dto.parentId);
+    try {
+      const row = await this.prisma.emulationRubricItem.create({
+        data: {
+          rubricId: rubric.id,
+          parentId: dto.parentId || null,
+          code,
+          title,
+          guidance: dto.guidance?.trim() || null,
+          maxPoints: dto.maxPoints,
+          evidenceRequired: dto.evidenceRequired ?? "NONE",
+          sortOrder: dto.sortOrder ?? 0
+        }
+      });
+      return this.toRubricItem(row);
+    } catch (error) {
+      rethrowDuplicateRubricCode(error);
+    }
+  }
+
+  async updateRubricItem(campaignId: string, itemId: string, dto: UpdateEmulationRubricItemDto): Promise<EmulationRubricItemDto> {
+    const item = await this.requireRubricItem(campaignId, itemId);
+    if (dto.parentId) await this.assertRubricParent(campaignId, item.id, dto.parentId);
+    if (dto.maxPoints != null) await this.assertMaxCoversSavedScores(item.id, dto.maxPoints);
+    try {
+      const row = await this.prisma.emulationRubricItem.update({
+        where: { id: item.id },
+        data: {
+          parentId: dto.parentId === undefined ? undefined : dto.parentId || null,
+          code: dto.code === undefined ? undefined : requireRubricText(dto.code, "Cần nhập mã tiêu chí."),
+          title: dto.title === undefined ? undefined : requireRubricText(dto.title, "Cần nhập tên tiêu chí."),
+          guidance: dto.guidance === undefined ? undefined : dto.guidance?.trim() || null,
+          maxPoints: dto.maxPoints,
+          evidenceRequired: dto.evidenceRequired,
+          sortOrder: dto.sortOrder
+        }
+      });
+      return this.toRubricItem(row);
+    } catch (error) {
+      rethrowDuplicateRubricCode(error);
+    }
+  }
+
+  async removeRubricItem(campaignId: string, itemId: string): Promise<void> {
+    const item = await this.requireRubricItem(campaignId, itemId);
+    const child = await this.prisma.emulationRubricItem.findFirst({ where: { parentId: item.id } });
+    if (child) throw new BadRequestException("Nhóm còn tiêu chí con. Hãy bỏ các tiêu chí con trước.");
+    const scores = await this.prisma.emulationAssessmentScore.findMany({
+      where: { rubricItemId: item.id },
+      include: { evidence: { select: { id: true } } }
     });
-    return this.toRubricItem(row);
+    if (scores.some((score) => scoreLocksRubricItem(score))) {
+      throw new BadRequestException("Tiêu chí đã có điểm hoặc minh chứng đã lưu. Không xóa được.");
+    }
+    const assessmentIds = [...new Set(scores.map((score) => score.assessmentId))];
+    await this.prisma.$transaction([
+      this.prisma.emulationReviewerAssignment.deleteMany({ where: { rubricItemId: item.id } }),
+      this.prisma.emulationAssessmentScore.deleteMany({ where: { rubricItemId: item.id } }),
+      this.prisma.emulationRubricItem.delete({ where: { id: item.id } })
+    ]);
+    for (const assessmentId of assessmentIds) await this.refreshTotals(assessmentId);
   }
 
   async getDetail(campaignId: string): Promise<EmulationCampaignDetailDto> {
@@ -1084,6 +1157,48 @@ export class EmulationService {
   private async rubricItems(campaignId: string) {
     const rubric = await this.requireRubric(campaignId);
     return this.prisma.emulationRubricItem.findMany({ where: { rubricId: rubric.id }, orderBy: { sortOrder: "asc" } });
+  }
+
+  private async requireRubricItem(campaignId: string, itemId: string) {
+    const rubric = await this.requireRubric(campaignId);
+    const item = await this.prisma.emulationRubricItem.findFirst({ where: { id: itemId, rubricId: rubric.id } });
+    if (!item) throw new NotFoundException("Không tìm thấy tiêu chí.");
+    return item;
+  }
+
+  private async assertRubricParent(campaignId: string, itemId: string | null, parentId: string): Promise<void> {
+    if (parentId === itemId) throw new BadRequestException("Tiêu chí không thể thuộc chính nó.");
+    const items = await this.rubricItems(campaignId);
+    if (!items.some((row) => row.id === parentId)) throw new BadRequestException("Nhóm cha không thuộc đợt này.");
+    const childrenByParent = new Map<string, string[]>();
+    for (const row of items) {
+      if (!row.parentId) continue;
+      const list = childrenByParent.get(row.parentId) ?? [];
+      list.push(row.id);
+      childrenByParent.set(row.parentId, list);
+    }
+    const blocked = new Set<string>();
+    const stack = itemId ? [itemId] : [];
+    while (stack.length) {
+      const current = stack.pop();
+      if (!current || blocked.has(current)) continue;
+      blocked.add(current);
+      stack.push(...(childrenByParent.get(current) ?? []));
+    }
+    if (blocked.has(parentId)) throw new BadRequestException("Không thể chuyển tiêu chí vào nhánh con của chính nó.");
+  }
+
+  private async assertMaxCoversSavedScores(itemId: string, maxPoints: number): Promise<void> {
+    const scores = await this.prisma.emulationAssessmentScore.findMany({
+      where: { rubricItemId: itemId },
+      select: { selfScore: true, boardScore: true }
+    });
+    const over = scores.some((score) => {
+      const selfScore = num(score.selfScore);
+      const boardScore = num(score.boardScore);
+      return (selfScore != null && selfScore > maxPoints) || (boardScore != null && boardScore > maxPoints);
+    });
+    if (over) throw new BadRequestException(`Đã có điểm cao hơn ${maxPoints}. Hãy sửa điểm đã chấm trước khi hạ điểm tối đa.`);
   }
 
   private async awardTypes(): Promise<EmulationAwardTypeDto[]> {

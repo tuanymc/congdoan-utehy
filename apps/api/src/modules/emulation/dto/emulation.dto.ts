@@ -21,6 +21,7 @@ import type {
   CreateEmulationNominationRequest,
   CreateEmulationPriorAwardRequest,
   CreateEmulationRubricItemRequest,
+  UpdateEmulationRubricItemRequest,
   CreateEmulationUpperSubmissionRequest,
   CreateEmulationAwardBlockRequest,
   EmulationCampaignKind,
@@ -131,6 +132,44 @@ export class CreateEmulationRubricItemDto implements CreateEmulationRubricItemRe
   @IsNumber()
   @Min(0)
   maxPoints!: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(EVIDENCE)
+  evidenceRequired?: EmulationEvidenceRequired;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  sortOrder?: number;
+}
+
+export class UpdateEmulationRubricItemDto implements UpdateEmulationRubricItemRequest {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  parentId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  code?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  guidance?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  maxPoints?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

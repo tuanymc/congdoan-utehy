@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import type {
   EmulationAssessmentDto,
   EmulationCampaignDetailDto,
   EmulationCampaignStatus,
+  EmulationEvidenceRequired,
   EmulationRubricItemDto
 } from "@congdoan/types";
 import { Badge } from "../../components/ui/badge";
@@ -36,7 +37,7 @@ const CLASS_LABEL: Record<string, string> = {
   KHONG: "Không hoàn thành nhiệm vụ"
 };
 
-type Tab = "score" | "nominate" | "council" | "decision" | "upper" | "history";
+type Tab = "score" | "rubric" | "nominate" | "council" | "decision" | "upper" | "history";
 type ReportForm = "bang-cham" | "bien-ban" | "danh-sach" | "bao-cao";
 
 const REPORT_FORMS: { id: ReportForm; label: string }[] = [
@@ -187,7 +188,7 @@ export function EmulationCampaignPage() {
 
       <div className="flex flex-col gap-3">
         <nav className="flex gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1" aria-label="Chức năng đợt thi đua">
-          {(["score", "nominate", "council", "decision", "upper", "history"] as Tab[]).map((item) => (
+          {(["score", "rubric", "nominate", "council", "decision", "upper", "history"] as Tab[]).map((item) => (
             <button
               key={item}
               type="button"
@@ -302,6 +303,7 @@ export function EmulationCampaignPage() {
             </section>
           )}
 
+          {tab === "rubric" && <RubricPanel detail={detail} onRun={run} />}
           {tab === "nominate" && <NominationPanel detail={detail} onRun={run} />}
           {tab === "council" && <CouncilPanel detail={detail} onRun={run} />}
           {tab === "decision" && <DecisionPanel detail={detail} onRun={run} />}
@@ -315,6 +317,7 @@ export function EmulationCampaignPage() {
 
 const TAB_LABEL: Record<Tab, string> = {
   score: "Bảng chấm",
+  rubric: "Thang điểm",
   nominate: "Đề xuất",
   council: "Hội đồng",
   decision: "Quyết định",
@@ -330,6 +333,234 @@ function draftSavedMessage(boardScore: string | undefined): string {
 function formatWhen(value: string | null): string {
   if (!value) return "chưa đặt";
   return new Date(value).toLocaleString("vi-VN");
+}
+
+const EVIDENCE_LABEL: Record<EmulationEvidenceRequired, string> = {
+  NONE: "Không bắt buộc",
+  IMAGE: "Ảnh",
+  PDF: "PDF",
+  BOTH: "Ảnh và PDF"
+};
+
+type RubricDraft = {
+  code: string;
+  title: string;
+  guidance: string;
+  maxPoints: string;
+  evidenceRequired: EmulationEvidenceRequired;
+  parentId: string;
+  sortOrder: string;
+};
+
+function rubricDraft(item: EmulationRubricItemDto): RubricDraft {
+  return {
+    code: item.code,
+    title: item.title,
+    guidance: item.guidance ?? "",
+    maxPoints: String(item.maxPoints),
+    evidenceRequired: item.evidenceRequired,
+    parentId: item.parentId ?? "",
+    sortOrder: String(item.sortOrder)
+  };
+}
+
+function rubricPayload(draft: RubricDraft): { error: string } | { body: Record<string, unknown> } {
+  const code = draft.code.trim();
+  const title = draft.title.trim();
+  const maxPoints = Number(draft.maxPoints);
+  const sortOrder = Number(draft.sortOrder);
+  if (!code) return { error: "Cần nhập mã tiêu chí." };
+  if (!title) return { error: "Cần nhập tên tiêu chí." };
+  if (!Number.isFinite(maxPoints) || maxPoints < 0) return { error: "Điểm tối đa phải là số không âm." };
+  if (!Number.isFinite(sortOrder)) return { error: "Thứ tự phải là số." };
+  return {
+    body: {
+      code,
+      title,
+      guidance: draft.guidance.trim() || null,
+      maxPoints,
+      evidenceRequired: draft.evidenceRequired,
+      parentId: draft.parentId || null,
+      sortOrder
+    }
+  };
+}
+
+function descendantIds(items: EmulationRubricItemDto[], itemId: string): Set<string> {
+  const blocked = new Set<string>();
+  const stack = [itemId];
+  while (stack.length) {
+    const current = stack.pop();
+    if (!current || blocked.has(current)) continue;
+    blocked.add(current);
+    for (const item of items) {
+      if (item.parentId === current) stack.push(item.id);
+    }
+  }
+  return blocked;
+}
+
+function RubricPanel({
+  detail,
+  onRun
+}: {
+  detail: EmulationCampaignDetailDto;
+  onRun: (action: () => Promise<unknown>, success?: string) => Promise<void>;
+}) {
+  const groups = detail.rubric.filter((item) => item.parentId == null);
+  const [drafts, setDrafts] = useState<Record<string, RubricDraft>>({});
+  const [creating, setCreating] = useState<RubricDraft>({
+    code: "",
+    title: "",
+    guidance: "",
+    maxPoints: "0",
+    evidenceRequired: "NONE",
+    parentId: groups[0]?.id ?? "",
+    sortOrder: String((detail.rubric[detail.rubric.length - 1]?.sortOrder ?? 0) + 1)
+  });
+  const fieldClass = "w-full rounded-md border bg-background px-2 py-1.5 text-sm";
+
+  useEffect(() => {
+    const next: Record<string, RubricDraft> = {};
+    for (const item of detail.rubric) next[item.id] = rubricDraft(item);
+    setDrafts(next);
+  }, [detail.rubric]);
+
+  function patchDraft(itemId: string, patch: Partial<RubricDraft>) {
+    setDrafts((current) => {
+      const prev = current[itemId];
+      if (!prev) return current;
+      return { ...current, [itemId]: { ...prev, ...patch } };
+    });
+  }
+
+  function saveItem(item: EmulationRubricItemDto) {
+    const draft = drafts[item.id] ?? rubricDraft(item);
+    const payload = rubricPayload(draft);
+    if ("error" in payload) {
+      pushToast({ variant: "error", message: payload.error });
+      return;
+    }
+    void onRun(
+      () => apiFetch(`/admin/emulation/campaigns/${detail.campaign.id}/rubric-items/${item.id}`, { method: "PATCH", body: payload.body }),
+      "Đã lưu tiêu chí."
+    );
+  }
+
+  function removeItem(item: EmulationRubricItemDto) {
+    const hasChildren = detail.rubric.some((row) => row.parentId === item.id);
+    if (hasChildren) {
+      pushToast({ variant: "error", message: "Nhóm còn tiêu chí con. Hãy bỏ các tiêu chí con trước." });
+      return;
+    }
+    if (!window.confirm(`Bỏ tiêu chí ${item.code}? Chỉ bỏ được khi chưa có điểm hoặc minh chứng đã lưu.`)) return;
+    void onRun(
+      () => apiFetch(`/admin/emulation/campaigns/${detail.campaign.id}/rubric-items/${item.id}`, { method: "DELETE" }),
+      "Đã bỏ tiêu chí."
+    );
+  }
+
+  function addItem(event: FormEvent) {
+    event.preventDefault();
+    const payload = rubricPayload(creating);
+    if ("error" in payload) {
+      pushToast({ variant: "error", message: payload.error });
+      return;
+    }
+    void onRun(async () => {
+      await apiFetch(`/admin/emulation/campaigns/${detail.campaign.id}/rubric-items`, { method: "POST", body: payload.body });
+      setCreating((current) => ({ ...current, code: "", title: "", guidance: "", sortOrder: String(Number(current.sortOrder) + 1) }));
+    }, "Đã thêm tiêu chí.");
+  }
+
+  const rows = groups.flatMap((group) => [group, ...detail.rubric.filter((item) => item.parentId === group.id)]);
+  const orphans = detail.rubric.filter((item) => item.parentId && !groups.some((group) => group.id === item.parentId));
+
+  return (
+    <section className="flex flex-col gap-3">
+      <form className="grid gap-2 rounded-lg border p-3 lg:grid-cols-6" onSubmit={addItem}>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground lg:col-span-6">Thêm tiêu chí</p>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Mã
+          <input className={fieldClass} value={creating.code} onChange={(event) => setCreating((current) => ({ ...current, code: event.target.value }))} required />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground lg:col-span-2">
+          Nội dung
+          <input className={fieldClass} value={creating.title} onChange={(event) => setCreating((current) => ({ ...current, title: event.target.value }))} required />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Điểm tối đa
+          <input className={fieldClass} type="number" min={0} step="0.01" value={creating.maxPoints} onChange={(event) => setCreating((current) => ({ ...current, maxPoints: event.target.value }))} required />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Minh chứng
+          <select className={fieldClass} value={creating.evidenceRequired} onChange={(event) => setCreating((current) => ({ ...current, evidenceRequired: event.target.value as EmulationEvidenceRequired }))}>
+            {Object.entries(EVIDENCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Thuộc nhóm
+          <select className={fieldClass} value={creating.parentId} onChange={(event) => setCreating((current) => ({ ...current, parentId: event.target.value }))}>
+            <option value="">Không thuộc nhóm</option>
+            {groups.map((group) => <option key={group.id} value={group.id}>{group.code}. {group.title}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground lg:col-span-4">
+          Hướng dẫn minh chứng
+          <input className={fieldClass} value={creating.guidance} onChange={(event) => setCreating((current) => ({ ...current, guidance: event.target.value }))} />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Thứ tự
+          <input className={fieldClass} type="number" step="1" value={creating.sortOrder} onChange={(event) => setCreating((current) => ({ ...current, sortOrder: event.target.value }))} />
+        </label>
+        <div className="flex items-end">
+          <Button type="submit">Thêm</Button>
+        </div>
+      </form>
+      <p className="text-xs text-muted-foreground">Nhóm chưa có tiêu chí con sẽ được tính là một tiêu chí chấm. Tiêu chí đã có điểm hoặc minh chứng thì giữ nguyên, không bỏ được.</p>
+      <div className="flex flex-col gap-2">
+        {[...rows, ...orphans].map((item) => {
+          const draft = drafts[item.id] ?? rubricDraft(item);
+          const children = detail.rubric.filter((row) => row.parentId === item.id);
+          const childMax = children.reduce((sum, child) => sum + (Number(drafts[child.id]?.maxPoints ?? child.maxPoints) || 0), 0);
+          const blocked = descendantIds(detail.rubric, item.id);
+          const parentOptions = detail.rubric.filter((row) => !blocked.has(row.id));
+          return (
+            <div key={item.id} className={`grid gap-2 rounded-lg border p-3 ${item.parentId ? "ml-6" : "bg-muted/30"} lg:grid-cols-[5rem_minmax(0,1.6fr)_6rem_9rem_auto]`}>
+              <input className={fieldClass} aria-label={`Mã ${item.code}`} value={draft.code} onChange={(event) => patchDraft(item.id, { code: event.target.value })} />
+              <div className="flex min-w-0 flex-col gap-1">
+                <input className={fieldClass} aria-label={`Nội dung ${item.code}`} value={draft.title} onChange={(event) => patchDraft(item.id, { title: event.target.value })} />
+                <input className={fieldClass} aria-label={`Hướng dẫn ${item.code}`} placeholder="Hướng dẫn minh chứng" value={draft.guidance} onChange={(event) => patchDraft(item.id, { guidance: event.target.value })} />
+              </div>
+              <input className={fieldClass} aria-label={`Điểm tối đa ${item.code}`} type="number" min={0} step="0.01" value={draft.maxPoints} onChange={(event) => patchDraft(item.id, { maxPoints: event.target.value })} />
+              <select className={fieldClass} aria-label={`Minh chứng ${item.code}`} value={draft.evidenceRequired} onChange={(event) => patchDraft(item.id, { evidenceRequired: event.target.value as EmulationEvidenceRequired })}>
+                {Object.entries(EVIDENCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <div className="flex flex-wrap items-start gap-2">
+                <Button size="sm" type="button" onClick={() => saveItem(item)}>Lưu</Button>
+                <Button size="sm" type="button" variant="outline" onClick={() => removeItem(item)}>Bỏ</Button>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground lg:col-span-4">
+                Thuộc nhóm
+                <select className="max-w-md rounded-md border bg-background px-2 py-1.5 text-sm" value={draft.parentId} onChange={(event) => patchDraft(item.id, { parentId: event.target.value })}>
+                  <option value="">Không thuộc nhóm</option>
+                  {parentOptions.map((option) => <option key={option.id} value={option.id}>{option.code}. {option.title}</option>)}
+                </select>
+                <span>Thứ tự</span>
+                <input className="w-20 rounded-md border bg-background px-2 py-1.5 text-sm" type="number" step="1" value={draft.sortOrder} onChange={(event) => patchDraft(item.id, { sortOrder: event.target.value })} />
+              </label>
+              {children.length > 0 && childMax !== Number(draft.maxPoints) ? (
+                <p className="text-xs text-muted-foreground lg:col-span-5">Tổng điểm các tiêu chí con là {childMax}. Điểm tối đa của nhóm đang là {draft.maxPoints || 0}.</p>
+              ) : null}
+              {!item.parentId && children.length === 0 ? (
+                <p className="text-xs text-muted-foreground lg:col-span-5">Nhóm này chưa có tiêu chí con nên đang được chấm như một tiêu chí.</p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 function ScoreTable({
