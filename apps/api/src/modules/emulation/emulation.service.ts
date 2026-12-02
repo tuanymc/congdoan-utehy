@@ -31,6 +31,14 @@ import {
   scoreWithinMax,
   type QuotaCounts
 } from "./emulation-quota";
+import {
+  buildEmulationReport,
+  isReportForm,
+  isReportFormat,
+  renderEmulationReport,
+  reportContentType,
+  type EmulationReportSource
+} from "./emulation-reports";
 import type {
   AssignEmulationReviewerDto,
   CreateEmulationAwardBlockDto,
@@ -302,6 +310,65 @@ export class EmulationService {
     if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
     const items = await this.rubricItems(row.campaignId);
     return this.toAssessment(row, leavesOf(items).map((item) => item.id));
+  }
+
+  async exportAssessmentReport(id: string, form: string, format: string): Promise<{ buffer: Buffer; fileName: string; contentType: string }> {
+    if (!isReportForm(form) || !isReportFormat(format)) {
+      throw new BadRequestException("Biểu mẫu hoặc định dạng xuất không hợp lệ.");
+    }
+    const row = await this.prisma.emulationDepartmentAssessment.findUnique({
+      where: { id },
+      include: { department: true, campaign: true, scores: { include: { evidence: true } } }
+    });
+    if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
+    const items = leavesOf(await this.rubricItems(row.campaignId));
+    const nominations = await this.prisma.emulationNomination.findMany({
+      where: { campaignId: row.campaignId, departmentId: row.departmentId },
+      include: { awardType: true, member: true, subjectDepartment: true },
+      orderBy: { createdAt: "asc" }
+    });
+    const source: EmulationReportSource = {
+      year: row.campaign.year,
+      campaignName: row.campaign.name,
+      departmentName: row.department.name,
+      meetingDate: iso(row.meetingDate),
+      attendeesCount: row.attendeesCount,
+      rosterCount: row.rosterCount,
+      quorumMet: row.quorumMet,
+      summaryText: row.summaryText,
+      limitationText: row.limitationText,
+      directionText: row.directionText,
+      selfTotal: num(row.selfTotal),
+      boardTotal: num(row.boardTotal),
+      classification: row.classification,
+      rows: items.map((item) => {
+        const score = row.scores.find((entry) => entry.rubricItemId === item.id);
+        const evidence = score?.evidence ?? [];
+        return {
+          code: item.code,
+          title: item.title,
+          maxPoints: num(item.maxPoints) ?? 0,
+          selfScore: num(score?.selfScore),
+          boardScore: num(score?.boardScore),
+          boardNote: score?.boardNote ?? null,
+          imageCount: evidence.filter((file) => file.kind === "IMAGE").length,
+          pdfCount: evidence.filter((file) => file.kind === "PDF").length
+        };
+      }),
+      nominations: nominations.map((entry) => ({
+        subjectName: entry.member?.fullName ?? entry.subjectDepartment?.name ?? row.department.name,
+        awardName: entry.awardType.name,
+        summary: entry.achievementSummary ?? "",
+        status: entry.status,
+        quotaExempt: entry.quotaExempt
+      }))
+    };
+    const report = buildEmulationReport(form, source);
+    return {
+      buffer: await renderEmulationReport(report, format),
+      fileName: `${report.fileBase}.${format}`,
+      contentType: reportContentType(format)
+    };
   }
 
   async workspace(user: JwtAccessPayload, campaignId?: string, departmentId?: string) {

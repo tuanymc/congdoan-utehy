@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Res, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import type { Response } from "express";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { JwtAccessPayload } from "@congdoan/types";
@@ -78,6 +79,22 @@ export class AdminEmulationController {
   @Get("assessments/:id")
   assessment(@Param("id") id: string) {
     return this.emulation.getAssessment(id);
+  }
+
+  @RequirePermissions("emulation:view")
+  @Get("assessments/:id/exports/:form/:format")
+  async exportReport(
+    @Param("id") id: string,
+    @Param("form") form: string,
+    @Param("format") format: string,
+    @Res({ passthrough: true }) res: Response
+  ): Promise<StreamableFile> {
+    const file = await this.emulation.exportAssessmentReport(id, form, format);
+    res.set({
+      "Content-Type": file.contentType,
+      "Content-Disposition": `attachment; filename="${file.fileName}"`
+    });
+    return new StreamableFile(file.buffer);
   }
 
   @RequirePermissions("emulation:approve")

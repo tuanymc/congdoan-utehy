@@ -8,7 +8,8 @@ import type {
 } from "@congdoan/types";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { ApiError, apiFetch, apiFetchUpload } from "../../lib/api-client";
+import { pushToast } from "../../components/common/toast-store";
+import { ApiError, apiFetch, apiFetchBlob, apiFetchUpload } from "../../lib/api-client";
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: "Nháp",
@@ -36,6 +37,14 @@ const CLASS_LABEL: Record<string, string> = {
 };
 
 type Tab = "score" | "nominate" | "council" | "decision" | "upper" | "history";
+type ReportForm = "bang-cham" | "bien-ban" | "danh-sach" | "bao-cao";
+
+const REPORT_FORMS: { id: ReportForm; label: string }[] = [
+  { id: "bang-cham", label: "Bảng chấm điểm" },
+  { id: "bien-ban", label: "Biên bản hội nghị tổng kết" },
+  { id: "danh-sach", label: "Danh sách đề nghị khen thưởng" },
+  { id: "bao-cao", label: "Báo cáo thành tích" }
+];
 
 export function EmulationCampaignPage() {
   const { id = "" } = useParams();
@@ -46,6 +55,8 @@ export function EmulationCampaignPage() {
   const [departmentId, setDepartmentId] = useState("");
   const [groupId, setGroupId] = useState("MISSING");
   const [scores, setScores] = useState<Record<string, { boardScore: string; boardNote: string }>>({});
+  const [reportForm, setReportForm] = useState<ReportForm>("bang-cham");
+  const [exporting, setExporting] = useState(false);
 
   const load = useCallback(async () => {
     const data = await apiFetch<EmulationCampaignDetailDto>(`/admin/emulation/campaigns/${id}`);
@@ -69,7 +80,7 @@ export function EmulationCampaignPage() {
         const next: Record<string, { boardScore: string; boardNote: string }> = {};
         for (const score of row.scores) {
           next[score.rubricItemId] = {
-            boardScore: score.boardScore == null ? "" : String(score.boardScore),
+            boardScore: score.boardScore == null ? (score.selfScore == null ? "" : String(score.selfScore)) : String(score.boardScore),
             boardNote: score.boardNote ?? ""
           };
         }
@@ -97,13 +108,38 @@ export function EmulationCampaignPage() {
     return item.parentId === groupId;
   });
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>, success = "Đã lưu.") {
     setError(null);
     try {
       await action();
       await load();
+      pushToast({ variant: "success", message: success });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Thao tác không thành công.");
+      const message = err instanceof ApiError ? err.message : "Thao tác không thành công.";
+      setError(message);
+      pushToast({ variant: "error", message });
+    }
+  }
+
+  async function downloadReport(format: "docx" | "xlsx" | "pdf") {
+    if (!assessment) {
+      pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
+      return;
+    }
+    setExporting(true);
+    try {
+      const { blob, fileName } = await apiFetchBlob(`/admin/emulation/assessments/${assessment.id}/exports/${reportForm}/${format}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+      pushToast({ variant: "success", message: "Đã xuất báo cáo." });
+    } catch (err) {
+      pushToast({ variant: "error", message: err instanceof Error ? err.message : "Không xuất được báo cáo." });
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -171,6 +207,14 @@ export function EmulationCampaignPage() {
                 <option key={group.id} value={group.id}>{group.code}. {group.title} (tối đa {group.maxPoints})</option>
               ))}
             </select>
+            <select className="rounded-md border px-3 py-2" value={reportForm} onChange={(event) => setReportForm(event.target.value as ReportForm)}>
+              {REPORT_FORMS.map((form) => (
+                <option key={form.id} value={form.id}>{form.label}</option>
+              ))}
+            </select>
+            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("docx")}>Word</Button>
+            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("xlsx")}>Excel</Button>
+            <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("pdf")}>PDF</Button>
           </div>
           {assessment ? (
             <p className="text-sm">
@@ -208,7 +252,7 @@ export function EmulationCampaignPage() {
                         boardNote: draft.boardNote
                       }
                     });
-                  })
+                  }, draftSavedMessage(scores[itemId]?.boardScore))
                 : undefined
             }
           />
@@ -246,6 +290,11 @@ const TAB_LABEL: Record<Tab, string> = {
   history: "Thành tích và chặn"
 };
 
+function draftSavedMessage(boardScore: string | undefined): string {
+  if (!boardScore) return "Đã lưu ghi chú ban chấm.";
+  return `Đã lưu ${boardScore} điểm ban chấm.`;
+}
+
 function formatWhen(value: string | null): string {
   if (!value) return "chưa đặt";
   return new Date(value).toLocaleString("vi-VN");
@@ -282,7 +331,10 @@ function ScoreTable({
             const score = assessment?.scores.find((row) => row.rubricItemId === item.id);
             const images = score?.evidence.filter((file) => file.kind === "IMAGE") ?? [];
             const pdfs = score?.evidence.filter((file) => file.kind === "PDF") ?? [];
-            const draft = drafts[item.id] ?? { boardScore: "", boardNote: "" };
+            const draft = drafts[item.id] ?? {
+              boardScore: score?.boardScore == null ? (score?.selfScore == null ? "" : String(score.selfScore)) : String(score.boardScore),
+              boardNote: score?.boardNote ?? ""
+            };
             return (
               <tr key={item.id} className="border-t align-top">
                 <td className="p-2">
