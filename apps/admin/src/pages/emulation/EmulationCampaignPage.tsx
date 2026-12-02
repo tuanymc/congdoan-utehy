@@ -185,14 +185,14 @@ export function EmulationCampaignPage() {
         ))}
       </div>
 
-      <div className="grid items-start gap-3 lg:grid-cols-[12.5rem_minmax(0,1fr)]">
-        <nav className="flex gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1 lg:sticky lg:top-4 lg:flex-col" aria-label="Chức năng đợt thi đua">
+      <div className="flex flex-col gap-3">
+        <nav className="flex gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1" aria-label="Chức năng đợt thi đua">
           {(["score", "nominate", "council", "decision", "upper", "history"] as Tab[]).map((item) => (
             <button
               key={item}
               type="button"
               onClick={() => setTab(item)}
-              className={`shrink-0 rounded-md px-3 py-2 text-left text-sm font-medium lg:w-full ${
+              className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium ${
                 tab === item ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
               }`}
             >
