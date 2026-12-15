@@ -18,6 +18,7 @@ import { PostCard } from "@/components/PostCard";
 import { HomeSlider } from "@/components/HomeSlider";
 import { HomeBannerStrip } from "@/components/HomeBannerStrip";
 import { HomeFeaturedEvents } from "@/components/HomeFeaturedEvents";
+import { HomeChoXanhBanner } from "@/components/HomeChoXanhBanner";
 import { HomeQuickAccess } from "@/components/HomeQuickAccess";
 import { BookOpen, ClipboardList, PencilLine, Scale } from "lucide-react";
 
@@ -126,6 +127,8 @@ export function HomePage() {
   return (
     <div>
       {sliderSlides.length > 0 ? <HomeSlider slides={sliderSlides} /> : null}
+
+      <HomeChoXanhBanner />
 
       <HomeFeaturedEvents campaigns={legalCampaigns} />
 
