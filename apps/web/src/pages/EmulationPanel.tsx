@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { EmulationDepartmentWorkspaceDto, EmulationMyAwardDto, EmulationRubricItemDto } from "@congdoan/types";
+import { CircleCheck, FileText, Upload } from "lucide-react";
+import type { EmulationDepartmentWorkspaceDto, EmulationDossierFileDto, EmulationMyAwardDto, EmulationRubricItemDto } from "@congdoan/types";
 import { ApiError, apiFetch, apiFetchUpload } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 
@@ -193,13 +194,23 @@ export function EmulationPanel() {
           </form>
 
           {editable ? (
-            <div className="flex flex-col gap-2">
-              <SignedUpload label="Biên bản họp đã ký số" kind="MEETING_MINUTES" assessmentId={workspace.assessment.id} onAct={act} />
-              <SignedUpload label="Danh sách khen thưởng đã ký số" kind="AWARD_LIST" assessmentId={workspace.assessment.id} onAct={act} />
-              <SignedUpload label="Báo cáo thành tích đã ký số" kind="ACHIEVEMENT_REPORT" assessmentId={workspace.assessment.id} onAct={act} />
-              <ul className="text-sm">
-                {workspace.assessment.dossierFiles.map((file) => <li key={file.id}>{file.kind}: {file.fileName}{file.digitallySigned ? " (đã ký số)" : ""}</li>)}
-              </ul>
+            <div className="flex flex-col gap-3 rounded-lg border p-4">
+              <div>
+                <p className="font-medium">Hồ sơ ký số</p>
+                <p className="text-sm text-muted-foreground">Tải đủ 3 tệp PDF đã ký số trước khi nộp hồ sơ.</p>
+              </div>
+              <div className="divide-y rounded-md border">
+                {SIGNED_KINDS.map((item) => (
+                  <SignedUpload
+                    key={item.kind}
+                    label={item.label}
+                    kind={item.kind}
+                    files={workspace.assessment.dossierFiles.filter((file) => file.kind === item.kind)}
+                    assessmentId={workspace.assessment.id}
+                    onAct={act}
+                  />
+                ))}
+              </div>
               <Button onClick={() => void act(() => apiFetch(`/me/emulation/assessments/${workspace.assessment.id}/submit`, { method: "POST" }), "Đã nộp hồ sơ.")}>Nộp hồ sơ</Button>
             </div>
           ) : null}
@@ -281,18 +292,63 @@ function LeafRow({
   );
 }
 
-function SignedUpload({ label, kind, assessmentId, onAct }: { label: string; kind: string; assessmentId: string; onAct: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+const SIGNED_KINDS = [
+  { kind: "MEETING_MINUTES", label: "Biên bản họp đã ký số" },
+  { kind: "AWARD_LIST", label: "Danh sách khen thưởng đã ký số" },
+  { kind: "ACHIEVEMENT_REPORT", label: "Báo cáo thành tích đã ký số" }
+] as const;
+
+function SignedUpload({
+  label,
+  kind,
+  files,
+  assessmentId,
+  onAct
+}: {
+  label: string;
+  kind: string;
+  files: EmulationDossierFileDto[];
+  assessmentId: string;
+  onAct: (action: () => Promise<unknown>, success: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const latest = files[files.length - 1];
   return (
-    <label className="text-sm">{label}
-      <input type="file" accept="application/pdf" onChange={(event) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-        const body = new FormData();
-        body.set("kind", kind);
-        body.set("digitallySigned", "true");
-        body.set("file", file);
-        void onAct(() => apiFetchUpload(`/me/emulation/assessments/${assessmentId}/dossier`, body), "Đã tải hồ sơ ký số.");
-      }} />
-    </label>
+    <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+      {latest ? <CircleCheck className="size-5 shrink-0 text-primary" /> : <FileText className="size-5 shrink-0 text-muted-foreground" />}
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{label}</p>
+        {latest ? (
+          <a href={latest.fileUrl} target="_blank" rel="noreferrer" className="block truncate text-xs text-primary hover:underline">
+            {latest.fileName}
+          </a>
+        ) : (
+          <p className="text-xs text-muted-foreground">Chưa tải tệp</p>
+        )}
+      </div>
+      <label className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted ${busy ? "pointer-events-none opacity-60" : ""}`}>
+        <Upload className="size-4" />
+        {busy ? "Đang tải..." : latest ? "Tải tệp khác" : "Chọn tệp PDF"}
+        <input
+          type="file"
+          accept="application/pdf"
+          className="sr-only"
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            if (!file) return;
+            const body = new FormData();
+            body.set("kind", kind);
+            body.set("digitallySigned", "true");
+            body.set("file", file);
+            setBusy(true);
+            void onAct(() => apiFetchUpload(`/me/emulation/assessments/${assessmentId}/dossier`, body), "Đã tải hồ sơ ký số.").finally(() => {
+              setBusy(false);
+              input.value = "";
+            });
+          }}
+        />
+      </label>
+    </div>
   );
 }
