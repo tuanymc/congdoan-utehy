@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleCheck, FileText, Upload } from "lucide-react";
-import type { EmulationDepartmentWorkspaceDto, EmulationDossierFileDto, EmulationMyAwardDto, EmulationRubricItemDto } from "@congdoan/types";
+import { CircleCheck, FileText, ImageIcon, Upload } from "lucide-react";
+import type {
+  EmulationDepartmentWorkspaceDto,
+  EmulationDossierFileDto,
+  EmulationEvidenceDto,
+  EmulationEvidenceRequired,
+  EmulationMyAwardDto,
+  EmulationRubricItemDto
+} from "@congdoan/types";
 import { ApiError, apiFetch, apiFetchUpload } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 
@@ -143,7 +150,7 @@ export function EmulationPanel() {
 
           <div className="overflow-x-auto rounded-lg border">
             <table className="w-full text-sm">
-              <thead className="bg-muted/40"><tr><th className="p-2 text-left">Tiêu chí</th><th className="p-2">Điểm</th><th className="p-2">Minh chứng</th><th className="p-2">Ban chấm</th></tr></thead>
+              <thead className="bg-muted/40"><tr><th className="p-2 text-left">Tiêu chí</th><th className="p-2">Điểm</th><th className="p-2 text-left">Minh chứng</th><th className="whitespace-nowrap p-2">Ban chấm</th></tr></thead>
               <tbody>
                 {leaves.map((item) => (
                   <LeafRow key={item.id} item={item} workspace={workspace} editable={editable} value={selfScores[item.id] ?? String(item.maxPoints)} onChange={(value) => setSelfScores((current) => ({ ...current, [item.id]: value }))} onAct={act} />
@@ -264,28 +271,22 @@ function LeafRow({
         ) : null}
       </td>
       <td className="p-2">
-        <p>{images.length ? "Xem ảnh" : "Thiếu ảnh"} / {pdfs.length ? "Xem PDF" : "Thiếu PDF"}</p>
-        {editable ? (
-          <>
-            <input type="file" accept="image/*" onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              const body = new FormData();
-              body.set("kind", "IMAGE");
-              body.set("file", file);
-              void onAct(() => apiFetchUpload(`/me/emulation/assessments/${workspace.assessment.id}/scores/${item.id}/evidence`, body), "Đã tải ảnh.");
-            }} />
-            <input type="file" accept="application/pdf" onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              const body = new FormData();
-              body.set("kind", "PDF");
-              body.set("file", file);
-              void onAct(() => apiFetchUpload(`/me/emulation/assessments/${workspace.assessment.id}/scores/${item.id}/evidence`, body), "Đã tải PDF.");
-            }} />
-          </>
-        ) : null}
-        {score?.boardNote ? <p className="mt-1 text-muted-foreground">Ghi chú ban chấm: {score.boardNote}</p> : null}
+        <EvidenceCell
+          requirement={item.evidenceRequired}
+          images={images}
+          pdfs={pdfs}
+          editable={editable}
+          onUpload={(kind, file) => {
+            const body = new FormData();
+            body.set("kind", kind);
+            body.set("file", file);
+            return onAct(
+              () => apiFetchUpload(`/me/emulation/assessments/${workspace.assessment.id}/scores/${item.id}/evidence`, body),
+              kind === "IMAGE" ? "Đã tải ảnh." : "Đã tải PDF."
+            );
+          }}
+        />
+        {score?.boardNote ? <p className="mt-2 text-xs text-muted-foreground">Ghi chú ban chấm: {score.boardNote}</p> : null}
       </td>
       <td className="p-2 text-center">{score?.boardScore ?? "—"}</td>
     </tr>
@@ -311,7 +312,6 @@ function SignedUpload({
   assessmentId: string;
   onAct: (action: () => Promise<unknown>, success: string) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false);
   const latest = files[files.length - 1];
   return (
     <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
@@ -326,29 +326,102 @@ function SignedUpload({
           <p className="text-xs text-muted-foreground">Chưa tải tệp</p>
         )}
       </div>
-      <label className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted ${busy ? "pointer-events-none opacity-60" : ""}`}>
-        <Upload className="size-4" />
-        {busy ? "Đang tải..." : latest ? "Tải tệp khác" : "Chọn tệp PDF"}
-        <input
-          type="file"
-          accept="application/pdf"
-          className="sr-only"
-          onChange={(event) => {
-            const input = event.currentTarget;
-            const file = input.files?.[0];
-            if (!file) return;
-            const body = new FormData();
-            body.set("kind", kind);
-            body.set("digitallySigned", "true");
-            body.set("file", file);
-            setBusy(true);
-            void onAct(() => apiFetchUpload(`/me/emulation/assessments/${assessmentId}/dossier`, body), "Đã tải hồ sơ ký số.").finally(() => {
-              setBusy(false);
-              input.value = "";
-            });
-          }}
-        />
-      </label>
+      <UploadButton
+        accept="application/pdf"
+        label={latest ? "Tải tệp khác" : "Chọn tệp PDF"}
+        onFile={(file) => {
+          const body = new FormData();
+          body.set("kind", kind);
+          body.set("digitallySigned", "true");
+          body.set("file", file);
+          return onAct(() => apiFetchUpload(`/me/emulation/assessments/${assessmentId}/dossier`, body), "Đã tải hồ sơ ký số.");
+        }}
+      />
     </div>
+  );
+}
+
+const EVIDENCE_NEED: Record<EmulationEvidenceRequired, string> = {
+  NONE: "Không bắt buộc minh chứng",
+  IMAGE: "Cần ảnh",
+  PDF: "Cần PDF",
+  BOTH: "Cần ảnh và PDF"
+};
+
+function EvidenceCell({
+  requirement,
+  images,
+  pdfs,
+  editable,
+  onUpload
+}: {
+  requirement: EmulationEvidenceRequired;
+  images: EmulationEvidenceDto[];
+  pdfs: EmulationEvidenceDto[];
+  editable: boolean;
+  onUpload: (kind: "IMAGE" | "PDF", file: File) => Promise<void>;
+}) {
+  const missing = [
+    (requirement === "IMAGE" || requirement === "BOTH") && images.length === 0 ? "ảnh" : null,
+    (requirement === "PDF" || requirement === "BOTH") && pdfs.length === 0 ? "PDF" : null
+  ].filter(Boolean);
+  const files = [...pdfs, ...images];
+  const status =
+    requirement === "NONE"
+      ? { tone: "border-border bg-muted/40 text-muted-foreground", text: EVIDENCE_NEED.NONE }
+      : missing.length
+        ? { tone: "border-amber-300 bg-amber-50 text-amber-800", text: `${EVIDENCE_NEED[requirement]} · Thiếu ${missing.join(" và ")}` }
+        : { tone: "border-primary/30 bg-primary/10 text-primary", text: "Đủ minh chứng" };
+
+  return (
+    <div className="flex min-w-52 flex-col gap-2">
+      <span className={`inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${status.tone}`}>
+        {requirement !== "NONE" && !missing.length ? <CircleCheck className="size-3.5" /> : null}
+        {status.text}
+      </span>
+      {files.length ? (
+        <ul className="flex flex-col gap-1">
+          {files.map((file) => (
+            <li key={file.id} className="flex min-w-0 items-center gap-1.5 text-xs">
+              {file.kind === "IMAGE" ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <FileText className="size-3.5 shrink-0 text-muted-foreground" />}
+              <a href={file.fileUrl} target="_blank" rel="noreferrer" className="truncate text-primary hover:underline" title={file.fileName}>
+                {file.fileName}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {editable ? (
+        <div className="flex flex-wrap gap-1.5">
+          <UploadButton accept="application/pdf" label="Thêm PDF" onFile={(file) => onUpload("PDF", file)} />
+          <UploadButton accept="image/*" label="Thêm ảnh" onFile={(file) => onUpload("IMAGE", file)} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function UploadButton({ accept, label, onFile }: { accept: string; label: string; onFile: (file: File) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <label className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted ${busy ? "pointer-events-none opacity-60" : ""}`}>
+      <Upload className="size-3.5" />
+      {busy ? "Đang tải..." : label}
+      <input
+        type="file"
+        accept={accept}
+        className="sr-only"
+        onChange={(event) => {
+          const input = event.currentTarget;
+          const file = input.files?.[0];
+          if (!file) return;
+          setBusy(true);
+          void onFile(file).finally(() => {
+            setBusy(false);
+            input.value = "";
+          });
+        }}
+      />
+    </label>
   );
 }
