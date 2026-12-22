@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleCheck, FileText, ImageIcon, Upload } from "lucide-react";
+import { CircleCheck, FileText, ImageIcon, Trash2, Upload } from "lucide-react";
 import type {
   EmulationDepartmentWorkspaceDto,
   EmulationDossierFileDto,
@@ -285,6 +285,7 @@ function LeafRow({
               kind === "IMAGE" ? "Đã tải ảnh." : "Đã tải PDF."
             );
           }}
+          onRemove={(evidenceId) => onAct(() => apiFetch(`/me/emulation/evidence/${evidenceId}`, { method: "DELETE" }), "Đã xóa tệp.")}
         />
         {score?.boardNote ? <p className="mt-2 text-xs text-muted-foreground">Ghi chú ban chấm: {score.boardNote}</p> : null}
       </td>
@@ -298,6 +299,26 @@ const SIGNED_KINDS = [
   { kind: "AWARD_LIST", label: "Danh sách khen thưởng đã ký số" },
   { kind: "ACHIEVEMENT_REPORT", label: "Báo cáo thành tích đã ký số" }
 ] as const;
+
+function RemoveButton({ fileName, onRemove }: { fileName: string; onRemove: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      title="Xóa tệp"
+      aria-label={`Xóa tệp ${fileName}`}
+      disabled={busy}
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+      onClick={() => {
+        if (!window.confirm(`Xóa tệp "${fileName}"?`)) return;
+        setBusy(true);
+        void onRemove().finally(() => setBusy(false));
+      }}
+    >
+      <Trash2 className="size-3.5" />
+    </button>
+  );
+}
 
 function SignedUpload({
   label,
@@ -318,10 +339,20 @@ function SignedUpload({
       {latest ? <CircleCheck className="size-5 shrink-0 text-primary" /> : <FileText className="size-5 shrink-0 text-muted-foreground" />}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{label}</p>
-        {latest ? (
-          <a href={latest.fileUrl} target="_blank" rel="noreferrer" className="block truncate text-xs text-primary hover:underline">
-            {latest.fileName}
-          </a>
+        {files.length ? (
+          <ul className="flex flex-col">
+            {files.map((file) => (
+              <li key={file.id} className="flex min-w-0 items-center gap-1">
+                <a href={file.fileUrl} target="_blank" rel="noreferrer" className="truncate text-xs text-primary hover:underline" title={file.fileName}>
+                  {file.fileName}
+                </a>
+                <RemoveButton
+                  fileName={file.fileName}
+                  onRemove={() => onAct(() => apiFetch(`/me/emulation/dossier/${file.id}`, { method: "DELETE" }), "Đã xóa tệp.")}
+                />
+              </li>
+            ))}
+          </ul>
         ) : (
           <p className="text-xs text-muted-foreground">Chưa tải tệp</p>
         )}
@@ -353,13 +384,15 @@ function EvidenceCell({
   images,
   pdfs,
   editable,
-  onUpload
+  onUpload,
+  onRemove
 }: {
   requirement: EmulationEvidenceRequired;
   images: EmulationEvidenceDto[];
   pdfs: EmulationEvidenceDto[];
   editable: boolean;
   onUpload: (kind: "IMAGE" | "PDF", file: File) => Promise<void>;
+  onRemove: (evidenceId: string) => Promise<void>;
 }) {
   const missing = [
     (requirement === "IMAGE" || requirement === "BOTH") && images.length === 0 ? "ảnh" : null,
@@ -387,6 +420,7 @@ function EvidenceCell({
               <a href={file.fileUrl} target="_blank" rel="noreferrer" className="truncate text-primary hover:underline" title={file.fileName}>
                 {file.fileName}
               </a>
+              {editable ? <RemoveButton fileName={file.fileName} onRemove={() => onRemove(file.id)} /> : null}
             </li>
           ))}
         </ul>

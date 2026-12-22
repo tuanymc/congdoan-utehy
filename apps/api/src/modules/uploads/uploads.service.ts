@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import { envDirOrProduction } from "../../common/utils/env-dir";
 import { randomUUID } from "node:crypto";
 import type { UploadFileResponseDto, UploadImageResponseDto } from "@congdoan/types";
@@ -119,6 +119,35 @@ export class UploadsService {
     mkdirSync(targetDir, { recursive: true });
     writeFileSync(join(targetDir, diskName), file.buffer);
     return { url: `/upload/${EMULATION_FILES_SUBDIR}/${diskName}`, fileName: file.originalname };
+  }
+
+  /**
+   * Xóa tệp minh chứng thi đua khỏi ổ đĩa. Chỉ nhận URL do chính phân hệ này tạo ra
+   * (/upload/images/emulation/... hoặc /upload/emulation/...), tên tệp không chứa ký tự đường dẫn.
+   * Lỗi ổ đĩa không làm hỏng thao tác của người dùng nên chỉ ghi nhận, không ném ra.
+   */
+  removeEmulationFile(url: string | null | undefined): boolean {
+    if (!url) return false;
+    const imagePrefix = `/upload/images/${EMULATION_FILES_SUBDIR}/`;
+    const filePrefix = `/upload/${EMULATION_FILES_SUBDIR}/`;
+    let dir: string;
+    let name: string;
+    if (url.startsWith(imagePrefix)) {
+      dir = join(this.uploadImagesDir, EMULATION_FILES_SUBDIR);
+      name = url.slice(imagePrefix.length);
+    } else if (url.startsWith(filePrefix)) {
+      dir = join(this.uploadImagesDir, "..", EMULATION_FILES_SUBDIR);
+      name = url.slice(filePrefix.length);
+    } else {
+      return false;
+    }
+    if (!name || name !== basename(name) || name.includes("..")) return false;
+    try {
+      rmSync(join(dir, name), { force: true });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   saveDocument(file: UploadedDocumentFile | undefined): UploadFileResponseDto {

@@ -83,6 +83,11 @@ export class MeEmulationController {
     return this.emulation.addDossier(user, id, kind || "SIGNED_PDF", saved.url, saved.fileName, digitallySigned === "true");
   }
 
+  @Delete("dossier/:id")
+  removeDossier(@CurrentUser() user: JwtAccessPayload, @Param("id") id: string) {
+    return this.emulation.removeDossier(user, id);
+  }
+
   @Post("campaigns/:id/nominations")
   nominate(
     @CurrentUser() user: JwtAccessPayload,

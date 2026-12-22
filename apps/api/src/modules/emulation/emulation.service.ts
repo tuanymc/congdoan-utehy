@@ -21,6 +21,7 @@ import type {
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { DepartmentMembersService } from "../union-directory/department-members.service";
+import { UploadsService } from "../uploads/uploads.service";
 import {
   classifyBoardTotal,
   evaluateQuotas,
@@ -121,7 +122,8 @@ function scoreLocksRubricItem(score: {
 export class EmulationService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly departmentMembers: DepartmentMembersService
+    private readonly departmentMembers: DepartmentMembersService,
+    private readonly uploads: UploadsService
   ) {}
 
   async listCampaigns(): Promise<EmulationCampaignDto[]> {
@@ -560,7 +562,18 @@ export class EmulationService {
     if (!evidence) throw new NotFoundException("Không tìm thấy minh chứng.");
     await this.editableAssessment(user, evidence.score.assessmentId);
     await this.prisma.emulationAssessmentEvidence.delete({ where: { id: evidenceId } });
+    this.uploads.removeEmulationFile(evidence.fileUrl);
     return this.getAssessment(evidence.score.assessmentId);
+  }
+
+  async removeDossier(user: JwtAccessPayload, fileId: string) {
+    const file = await this.prisma.emulationDossierFile.findUnique({ where: { id: fileId } });
+    if (!file?.assessmentId) throw new NotFoundException("Không tìm thấy hồ sơ.");
+    const assessmentId = file.assessmentId;
+    await this.editableAssessment(user, assessmentId);
+    await this.prisma.emulationDossierFile.delete({ where: { id: fileId } });
+    this.uploads.removeEmulationFile(file.fileUrl);
+    return this.getAssessment(assessmentId);
   }
 
   async addDossier(
