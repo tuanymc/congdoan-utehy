@@ -15,11 +15,13 @@ import type {
   EmulationPriorAwardDto,
   EmulationQuotaReportDto,
   EmulationRubricItemDto,
+  EmulationSubmitResultDto,
   EmulationUpperSubmissionDto,
   JwtAccessPayload
 } from "@congdoan/types";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
+import { decodeUploadFileName } from "../../common/utils/upload-file-name";
 import { DepartmentMembersService } from "../union-directory/department-members.service";
 import { UploadsService } from "../uploads/uploads.service";
 import {
@@ -591,7 +593,7 @@ export class EmulationService {
     return this.getAssessment(assessmentId);
   }
 
-  async submit(user: JwtAccessPayload, assessmentId: string) {
+  async submit(user: JwtAccessPayload, assessmentId: string): Promise<EmulationSubmitResultDto> {
     const assessment = await this.editableAssessment(user, assessmentId);
     const campaign = await this.requireCampaign(assessment.campaignId);
     const now = new Date();
@@ -636,25 +638,24 @@ export class EmulationService {
       where: { campaignId: campaign.id, departmentId: assessment.departmentId, status: { in: ["DRAFT", "RETURNED", "INELIGIBLE"] } },
       include: nominationInclude
     });
-    const problems: string[] = [];
+    const warnings: string[] = [];
     for (const nomination of nominations) {
       const reasons = await this.eligibilityReasons(nomination, nominations);
-      if (reasons.length) problems.push(`${this.subjectLabel(nomination)}: ${reasons.join(" ")}`);
+      if (reasons.length) warnings.push(`${this.subjectLabel(nomination)}: ${reasons.join(" ")}`);
       await this.prisma.emulationNomination.update({
         where: { id: nomination.id },
         data: { eligibilityNote: reasons.join(" ") || null, status: reasons.length ? "INELIGIBLE" : "ELIGIBLE" }
       });
     }
-    if (problems.length) throw new BadRequestException(problems.join("\n"));
     const quota = await this.quotaReport(campaign.id, assessment.departmentId);
     const unit = quota.lines.find((line) => line.code === "UNIT_INDIVIDUAL");
-    if (unit?.exceeded) throw new BadRequestException(unit.label + " đã vượt chỉ tiêu.");
+    if (unit?.exceeded) warnings.unshift(`${unit.label}: ${unit.used}/${unit.cap}, vượt chỉ tiêu.`);
     await this.prisma.emulationDepartmentAssessment.update({
       where: { id: assessmentId },
       data: { status: "SUBMITTED", submittedAt: now, returnedReason: null, quorumMet: true }
     });
     await this.refreshTotals(assessmentId);
-    return this.getAssessment(assessmentId);
+    return { assessment: await this.getAssessment(assessmentId), warnings };
   }
 
   async returnAssessment(id: string, dto: ReturnEmulationAssessmentDto) {
@@ -746,12 +747,18 @@ export class EmulationService {
   async removeNomination(user: JwtAccessPayload | null, id: string) {
     const row = await this.prisma.emulationNomination.findUnique({ where: { id } });
     if (!row) throw new NotFoundException("Không tìm thấy đề xuất.");
-    if (!["DRAFT", "RETURNED", "INELIGIBLE"].includes(row.status)) {
+    if (!["DRAFT", "RETURNED", "INELIGIBLE", "ELIGIBLE"].includes(row.status)) {
       throw new BadRequestException("Chỉ xóa được đề xuất chưa được hội đồng xét.");
     }
     if (user && row.departmentId) {
       const scope = await this.departmentMembers.getScope(user);
       if (!scope.departments.some((item) => item.id === row.departmentId)) throw new ForbiddenException("Không đúng công đoàn bộ phận.");
+      const assessment = await this.prisma.emulationDepartmentAssessment.findUnique({
+        where: { campaignId_departmentId: { campaignId: row.campaignId, departmentId: row.departmentId } }
+      });
+      if (assessment && !["DRAFT", "RETURNED"].includes(assessment.status)) {
+        throw new BadRequestException("Hồ sơ đã nộp, chưa được trả lại để sửa.");
+      }
     }
     await this.prisma.emulationNominationFact.deleteMany({ where: { nominationId: id } });
     await this.prisma.emulationDossierFile.deleteMany({ where: { nominationId: id } });
@@ -1438,7 +1445,7 @@ export class EmulationService {
           id: file.id,
           kind: file.kind as "IMAGE" | "PDF",
           fileUrl: file.fileUrl,
-          fileName: file.fileName
+          fileName: decodeUploadFileName(file.fileName)
         }))
       })),
       dossierFiles: row.dossierFiles.map((file) => this.toDossier(file))
@@ -1450,7 +1457,7 @@ export class EmulationService {
       id: file.id,
       kind: file.kind as EmulationDossierFileDto["kind"],
       fileUrl: file.fileUrl,
-      fileName: file.fileName,
+      fileName: decodeUploadFileName(file.fileName),
       digitallySigned: file.digitallySigned
     };
   }

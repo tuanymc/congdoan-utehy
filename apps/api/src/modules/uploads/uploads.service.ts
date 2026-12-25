@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { envDirOrProduction } from "../../common/utils/env-dir";
+import { decodeUploadFileName } from "../../common/utils/upload-file-name";
 import { randomUUID } from "node:crypto";
 import type { UploadFileResponseDto, UploadImageResponseDto } from "@congdoan/types";
 
@@ -89,7 +90,7 @@ export class UploadsService {
 
     return {
       url: `/upload/images/${subdir}/${diskName}`,
-      fileName: file.originalname
+      fileName: decodeUploadFileName(file.originalname)
     };
   }
 
@@ -118,7 +119,7 @@ export class UploadsService {
     const targetDir = join(this.uploadImagesDir, "..", EMULATION_FILES_SUBDIR);
     mkdirSync(targetDir, { recursive: true });
     writeFileSync(join(targetDir, diskName), file.buffer);
-    return { url: `/upload/${EMULATION_FILES_SUBDIR}/${diskName}`, fileName: file.originalname };
+    return { url: `/upload/${EMULATION_FILES_SUBDIR}/${diskName}`, fileName: decodeUploadFileName(file.originalname) };
   }
 
   /**
@@ -173,7 +174,7 @@ export class UploadsService {
 
     return {
       url: `/upload/${LEGAL_FILES_SUBDIR}/${diskName}`,
-      fileName: file.originalname
+      fileName: decodeUploadFileName(file.originalname)
     };
   }
 }

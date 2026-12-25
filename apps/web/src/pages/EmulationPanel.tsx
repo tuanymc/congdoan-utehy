@@ -6,7 +6,8 @@ import type {
   EmulationEvidenceDto,
   EmulationEvidenceRequired,
   EmulationMyAwardDto,
-  EmulationRubricItemDto
+  EmulationRubricItemDto,
+  EmulationSubmitResultDto
 } from "@congdoan/types";
 import { ApiError, apiFetch, apiFetchUpload } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ const inputClass = "w-full rounded-md border bg-input-background px-3 py-2 text-
 export function EmulationPanel() {
   const [workspace, setWorkspace] = useState<EmulationDepartmentWorkspaceDto | null>(null);
   const [awards, setAwards] = useState<EmulationMyAwardDto[]>([]);
-  const [toast, setToast] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [toast, setToast] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
   const [groupId, setGroupId] = useState("");
   const [selfScores, setSelfScores] = useState<Record<string, string>>({});
   const [awardTypeId, setAwardTypeId] = useState("");
@@ -53,7 +54,7 @@ export function EmulationPanel() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2800);
+    const timer = window.setTimeout(() => setToast(null), toast.tone === "warn" ? 9000 : 2800);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -75,15 +76,33 @@ export function EmulationPanel() {
     }
   }
 
+  async function submitDossier(assessmentId: string) {
+    const exceeded = workspace?.quota.lines.filter((line) => line.code === "UNIT_INDIVIDUAL" && line.exceeded) ?? [];
+    if (exceeded.length && !window.confirm(`${exceeded.map((line) => `${line.label}: ${line.used}/${line.cap}`).join("\n")}\n\nDanh sách đang vượt chỉ tiêu. Vẫn nộp hồ sơ?`)) return;
+    try {
+      const result = await apiFetch<EmulationSubmitResultDto>(`/me/emulation/assessments/${assessmentId}/submit`, { method: "POST" });
+      await reload();
+      setToast(
+        result.warnings.length
+          ? { tone: "warn", text: `Đã nộp hồ sơ. Lưu ý:\n${result.warnings.join("\n")}` }
+          : { tone: "ok", text: "Đã nộp hồ sơ." }
+      );
+    } catch (err) {
+      setToast({ tone: "err", text: err instanceof ApiError ? err.message : "Không nộp được hồ sơ." });
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {toast ? (
         <div
           role="status"
-          className={`fixed right-4 bottom-4 z-50 max-w-sm rounded-md border px-4 py-3 text-sm shadow-lg ${
+          className={`fixed right-4 bottom-4 z-50 max-w-sm whitespace-pre-line rounded-md border px-4 py-3 text-sm shadow-lg ${
             toast.tone === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-destructive/30 bg-white text-destructive"
+              : toast.tone === "warn"
+                ? "border-amber-300 bg-amber-50 text-amber-900"
+                : "border-destructive/30 bg-white text-destructive"
           }`}
         >
           {toast.text}
@@ -112,7 +131,10 @@ export function EmulationPanel() {
           </div>
           <div className="grid gap-2 md:grid-cols-3">
             {workspace.quota.lines.filter((line) => line.code === "UNIT_INDIVIDUAL").map((line) => (
-              <p key={line.code} className={`rounded-md border p-3 text-sm ${line.exceeded ? "border-destructive" : ""}`}>{line.label}: {line.used}/{line.cap}</p>
+              <div key={line.code} className={`rounded-md border p-3 text-sm ${line.exceeded ? "border-amber-300 bg-amber-50" : ""}`}>
+                <p>{line.label}: {line.used}/{line.cap}</p>
+                {line.exceeded ? <p className="mt-1 text-xs text-amber-800">Đang vượt chỉ tiêu. Vẫn nộp được, Văn phòng sẽ xem xét.</p> : null}
+              </div>
             ))}
           </div>
 
@@ -149,7 +171,13 @@ export function EmulationPanel() {
           </label>
 
           <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[640px] table-fixed text-sm">
+              <colgroup>
+                <col />
+                <col className="w-24" />
+                <col className="w-[38%]" />
+                <col className="w-20" />
+              </colgroup>
               <thead className="bg-muted/40"><tr><th className="p-2 text-left">Tiêu chí</th><th className="p-2">Điểm</th><th className="p-2 text-left">Minh chứng</th><th className="whitespace-nowrap p-2">Ban chấm</th></tr></thead>
               <tbody>
                 {leaves.map((item) => (
@@ -190,10 +218,23 @@ export function EmulationPanel() {
             {editable ? <Button type="submit">Thêm vào danh sách</Button> : null}
             <ul className="text-sm">
               {workspace.nominations.map((row) => (
-                <li key={row.id} className="flex items-center justify-between gap-2 py-1">
-                  <span>{row.memberName || row.subjectDepartmentName}: {row.awardName} — {row.status}{row.eligibilityNote ? ` (${row.eligibilityNote})` : ""}</span>
-                  {editable && ["DRAFT", "RETURNED", "INELIGIBLE"].includes(row.status) ? (
-                    <Button type="button" size="sm" variant="outline" onClick={() => void act(() => apiFetch(`/me/emulation/nominations/${row.id}`, { method: "DELETE" }), "Đã xóa đề xuất.")}>Xóa</Button>
+                <li key={row.id} className="flex items-center justify-between gap-2 border-t py-1.5 first:border-t-0">
+                  <span className="min-w-0 break-words">{row.memberName || row.subjectDepartmentName}: {row.awardName} — {row.status}{row.eligibilityNote ? ` (${row.eligibilityNote})` : ""}</span>
+                  {editable && ["DRAFT", "RETURNED", "INELIGIBLE", "ELIGIBLE"].includes(row.status) ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0 text-destructive hover:text-destructive"
+                      onClick={() => {
+                        const name = row.memberName || row.subjectDepartmentName || "đề xuất này";
+                        if (!window.confirm(`Bỏ ${name} (${row.awardName}) khỏi danh sách đề xuất?`)) return;
+                        void act(() => apiFetch(`/me/emulation/nominations/${row.id}`, { method: "DELETE" }), "Đã bỏ khỏi danh sách đề xuất.");
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                      Bỏ khỏi danh sách
+                    </Button>
                   ) : null}
                 </li>
               ))}
@@ -218,7 +259,7 @@ export function EmulationPanel() {
                   />
                 ))}
               </div>
-              <Button onClick={() => void act(() => apiFetch(`/me/emulation/assessments/${workspace.assessment.id}/submit`, { method: "POST" }), "Đã nộp hồ sơ.")}>Nộp hồ sơ</Button>
+              <Button onClick={() => void submitDossier(workspace.assessment.id)}>Nộp hồ sơ</Button>
             </div>
           ) : null}
         </section>
@@ -247,7 +288,7 @@ function LeafRow({
   const pdfs = score?.evidence.filter((file) => file.kind === "PDF") ?? [];
   return (
     <tr className="border-t align-top">
-      <td className="p-2"><p className="font-medium">{item.code}. {item.title}</p><p className="text-muted-foreground">Tối đa {item.maxPoints}. {item.guidance}</p></td>
+      <td className="break-words p-2"><p className="font-medium">{item.code}. {item.title}</p><p className="text-muted-foreground">Tối đa {item.maxPoints}. {item.guidance}</p></td>
       <td className="p-2">
         <input className="w-20 rounded-md border px-2 py-1" value={value} disabled={!editable} onChange={(event) => onChange(event.target.value)} />
         {editable ? (
@@ -270,7 +311,7 @@ function LeafRow({
           </Button>
         ) : null}
       </td>
-      <td className="p-2">
+      <td className="min-w-0 overflow-hidden p-2">
         <EvidenceCell
           requirement={item.evidenceRequired}
           images={images}
@@ -343,7 +384,7 @@ function SignedUpload({
           <ul className="flex flex-col">
             {files.map((file) => (
               <li key={file.id} className="flex min-w-0 items-center gap-1">
-                <a href={file.fileUrl} target="_blank" rel="noreferrer" className="truncate text-xs text-primary hover:underline" title={file.fileName}>
+                <a href={file.fileUrl} target="_blank" rel="noreferrer" className="min-w-0 truncate text-xs text-primary hover:underline" title={file.fileName}>
                   {file.fileName}
                 </a>
                 <RemoveButton
@@ -407,7 +448,7 @@ function EvidenceCell({
         : { tone: "border-primary/30 bg-primary/10 text-primary", text: "Đủ minh chứng" };
 
   return (
-    <div className="flex min-w-52 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <span className={`inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${status.tone}`}>
         {requirement !== "NONE" && !missing.length ? <CircleCheck className="size-3.5" /> : null}
         {status.text}
@@ -417,7 +458,7 @@ function EvidenceCell({
           {files.map((file) => (
             <li key={file.id} className="flex min-w-0 items-center gap-1.5 text-xs">
               {file.kind === "IMAGE" ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <FileText className="size-3.5 shrink-0 text-muted-foreground" />}
-              <a href={file.fileUrl} target="_blank" rel="noreferrer" className="truncate text-primary hover:underline" title={file.fileName}>
+              <a href={file.fileUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-primary hover:underline" title={file.fileName}>
                 {file.fileName}
               </a>
               {editable ? <RemoveButton fileName={file.fileName} onRemove={() => onRemove(file.id)} /> : null}

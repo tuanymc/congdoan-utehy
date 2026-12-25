@@ -151,6 +151,12 @@ export interface EmulationAssessmentDto {
   dossierFiles: EmulationDossierFileDto[];
 }
 
+/** Kết quả nộp hồ sơ: vượt chỉ tiêu hoặc đề xuất chưa đủ điều kiện chỉ cảnh báo, không chặn nộp. */
+export interface EmulationSubmitResultDto {
+  assessment: EmulationAssessmentDto;
+  warnings: string[];
+}
+
 export interface EmulationAssessmentListItemDto {
   id: string | null;
   departmentId: string;
