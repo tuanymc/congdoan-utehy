@@ -55,7 +55,7 @@ export function EmulationCampaignPage() {
   const [tab, setTab] = useState<Tab>("score");
   const [departmentId, setDepartmentId] = useState("");
   const [groupId, setGroupId] = useState("MISSING");
-  const [scores, setScores] = useState<Record<string, { boardScore: string; boardNote: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { boardScore: string; boardNote: string }>>({});
   const [reportForm, setReportForm] = useState<ReportForm>("bang-cham");
   const [exporting, setExporting] = useState<"report" | "dossier" | "zip" | null>(null);
 
@@ -85,7 +85,7 @@ export function EmulationCampaignPage() {
             boardNote: score.boardNote ?? ""
           };
         }
-        setScores(next);
+        setDrafts(next);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Không tải được phiếu chấm."));
   }, [detail, departmentId]);
@@ -159,6 +159,47 @@ export function EmulationCampaignPage() {
   function downloadAllDossiers() {
     void download("zip", `/admin/emulation/campaigns/${id}/dossiers-zip`, "Đã xuất tất cả hồ sơ thi đua.");
   }
+
+  // Tổng điểm tính ngay từ các ô đang nhập, kể cả tiêu chí chưa bấm Lưu, để thấy tổng trong lúc chấm.
+  const totals = useMemo(() => {
+    let self = 0;
+    let board = 0;
+    let max = 0;
+    let scored = 0;
+    let unsaved = 0;
+    for (const item of leaves) {
+      const score = assessment?.scores.find((row) => row.rubricItemId === item.id);
+      self += score?.selfScore ?? 0;
+      max += item.maxPoints;
+      const typed = drafts[item.id]?.boardScore;
+      const value = typed === undefined ? (score?.boardScore ?? null) : parseScore(typed);
+      if (value != null) {
+        board += value;
+        scored += 1;
+      }
+      // Ô chưa chấm được điền sẵn điểm CĐBP nhưng chỉ được lưu khi bấm Lưu, nên vẫn tính là chưa lưu.
+      if (value !== (score?.boardScore ?? null)) unsaved += 1;
+    }
+    return { self: round2(self), board: round2(board), max: round2(max), scored, unsaved, count: leaves.length };
+  }, [leaves, assessment, drafts]);
+  const groupTotals = useMemo(() => {
+    if (groupId === "MISSING" || visibleLeaves.length === 0) return null;
+    const group = groups.find((item) => item.id === groupId);
+    let self = 0;
+    let board = 0;
+    let scored = 0;
+    for (const item of visibleLeaves) {
+      const score = assessment?.scores.find((row) => row.rubricItemId === item.id);
+      self += score?.selfScore ?? 0;
+      const typed = drafts[item.id]?.boardScore;
+      const value = typed === undefined ? (score?.boardScore ?? null) : parseScore(typed);
+      if (value != null) {
+        board += value;
+        scored += 1;
+      }
+    }
+    return { label: group ? `Nhóm ${group.code}` : "Nhóm", self: round2(self), board: round2(board), max: group?.maxPoints ?? 0, scored, count: visibleLeaves.length };
+  }, [groupId, groups, visibleLeaves, assessment, drafts]);
 
   if (!detail) return <p className="text-muted-foreground">{error ?? "Đang tải..."}</p>;
 
@@ -246,11 +287,7 @@ export function EmulationCampaignPage() {
                     </label>
                   </div>
                   {assessment ? (
-                    <p className="text-sm">
-                      Tự chấm {assessment.selfTotal ?? 0} điểm. Ban chấm {assessment.boardTotal ?? "chưa đủ"}.
-                      {assessment.classification ? ` ${CLASS_LABEL[assessment.classification]}` : ""}
-                      {assessment.returnedReason ? ` Trả hồ sơ: ${assessment.returnedReason}` : ""}
-                    </p>
+                    assessment.returnedReason ? <p className="text-sm">Trả hồ sơ: {assessment.returnedReason}</p> : null
                   ) : (
                     <p className="text-sm text-muted-foreground">Đơn vị chưa mở phiếu chấm.</p>
                   )}
@@ -298,12 +335,51 @@ export function EmulationCampaignPage() {
                   </div>
                 </div>
               </div>
+              {assessment ? (
+                <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-background/95 px-3 py-2 shadow-sm backdrop-blur">
+                  <div>
+                    <p className="text-xs text-muted-foreground">Ban chấm</p>
+                    <p className="text-2xl font-semibold leading-tight">
+                      {totals.board}<span className="text-base font-normal text-muted-foreground"> / {totals.max}</span>
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">CĐBP tự chấm</p>
+                    <p className="text-lg font-medium leading-tight">{totals.self}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Đã chấm</p>
+                    <p className="text-lg font-medium leading-tight">
+                      {totals.scored}/{totals.count} tiêu chí
+                      {totals.scored < totals.count ? <span className="text-sm font-normal text-amber-600"> (còn {totals.count - totals.scored})</span> : null}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Xếp loại {totals.scored < totals.count ? "tạm tính" : ""}</p>
+                    <p className="text-lg font-medium leading-tight">{CLASS_LABEL[classifyTotal(totals.board)]}</p>
+                  </div>
+                  {groupTotals ? (
+                    <div className="border-l pl-4">
+                      <p className="text-xs text-muted-foreground">{groupTotals.label} (ban chấm / CĐBP)</p>
+                      <p className="text-lg font-medium leading-tight">
+                        {groupTotals.board} / {groupTotals.self}
+                        <span className="text-sm font-normal text-muted-foreground"> trên {groupTotals.max}, đã chấm {groupTotals.scored}/{groupTotals.count}</span>
+                      </p>
+                    </div>
+                  ) : null}
+                  {totals.unsaved > 0 ? (
+                    <p className="ml-auto rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                      {totals.unsaved} tiêu chí chưa lưu điểm, bấm Lưu ở từng dòng
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               <ScoreTable
                 leaves={visibleLeaves}
                 assessment={assessment}
-                drafts={scores}
+                drafts={drafts}
                 onChange={(itemId, patch) =>
-                  setScores((current) => {
+                  setDrafts((current) => {
                     const prev = current[itemId] ?? { boardScore: "", boardNote: "" };
                     return {
                       ...current,
@@ -317,7 +393,7 @@ export function EmulationCampaignPage() {
                 onSave={(itemId) =>
                   assessment
                     ? run(async () => {
-                        const draft = scores[itemId] ?? { boardScore: "", boardNote: "" };
+                        const draft = drafts[itemId] ?? { boardScore: "", boardNote: "" };
                         await apiFetch(`/admin/emulation/assessments/${assessment.id}/scores/${itemId}`, {
                           method: "PATCH",
                           body: {
@@ -325,7 +401,7 @@ export function EmulationCampaignPage() {
                             boardNote: draft.boardNote
                           }
                         });
-                      }, draftSavedMessage(scores[itemId]?.boardScore))
+                      }, draftSavedMessage(drafts[itemId]?.boardScore))
                     : undefined
                 }
               />
@@ -362,6 +438,40 @@ function draftSavedMessage(boardScore: string | undefined): string {
 function formatWhen(value: string | null): string {
   if (!value) return "chưa đặt";
   return new Date(value).toLocaleString("vi-VN");
+}
+
+/** Tải tệp về máy thay vì để trình duyệt mở PDF trong tab mới. Cùng tên miền nên fetch không cần đăng nhập. */
+async function downloadUpload(url: string, fileName: string) {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(String(response.status));
+    const objectUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = fileName || url.split("/").pop() || "tep";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch {
+    pushToast({ variant: "error", message: `Không tải được tệp ${fileName}.` });
+  }
+}
+
+function parseScore(value: string | undefined): number | null {
+  if (value == null || value.trim() === "") return null;
+  const parsed = Number(value.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function classifyTotal(total: number): string {
+  if (total >= 80) return "TOT";
+  if (total >= 50) return "HOAN_THANH";
+  return "KHONG";
 }
 
 const EVIDENCE_LABEL: Record<EmulationEvidenceRequired, string> = {
@@ -638,7 +748,21 @@ function ScoreTable({
                   <input className="w-20 rounded-md border px-2 py-1" value={draft.boardScore} onChange={(event) => onChange(item.id, { boardScore: event.target.value })} />
                 </td>
                 <td className="p-2">{images.length ? images.map((file) => <a key={file.id} className="block text-primary" href={file.fileUrl} target="_blank" rel="noreferrer">Xem</a>) : "Thiếu"}</td>
-                <td className="p-2">{pdfs.length ? pdfs.map((file) => <a key={file.id} className="block text-primary" href={file.fileUrl} target="_blank" rel="noreferrer">Xem</a>) : "Thiếu"}</td>
+                <td className="p-2">
+                  {pdfs.length
+                    ? pdfs.map((file, index) => (
+                        <button
+                          key={file.id}
+                          type="button"
+                          className="block text-left text-primary hover:underline"
+                          title={`Tải ${file.fileName}`}
+                          onClick={() => void downloadUpload(file.fileUrl, file.fileName)}
+                        >
+                          {pdfs.length > 1 ? `Tải PDF ${index + 1}` : "Tải PDF"}
+                        </button>
+                      ))
+                    : "Thiếu"}
+                </td>
                 <td className="p-2">
                   <textarea className="w-full rounded-md border px-2 py-1" rows={2} value={draft.boardNote} onChange={(event) => onChange(item.id, { boardNote: event.target.value })} />
                   {onSave ? <Button size="sm" className="mt-1" onClick={() => onSave(item.id)}>Lưu</Button> : null}
