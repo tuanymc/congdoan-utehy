@@ -13,5 +13,5 @@ module.exports = {
     // NestJS dùng decorator + DI theo convention riêng, tắt vài rule dễ gây false-positive.
     "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }]
   },
-  ignorePatterns: ["dist", "node_modules", "*.config.js", "test/**/*.ts"]
+  ignorePatterns: ["dist", "node_modules", "*.config.js", "test/**/*.ts", "test/**/*.js"]
 };

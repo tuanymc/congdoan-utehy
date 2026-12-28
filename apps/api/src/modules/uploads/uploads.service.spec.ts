@@ -48,4 +48,16 @@ describe("UploadsService.removeEmulationFile", () => {
   it("bỏ qua tệp không còn trên ổ đĩa", () => {
     expect(service.removeEmulationFile("/upload/emulation/missing.pdf")).toBe(true);
   });
+
+  it("trả đường dẫn ổ đĩa cho tệp thi đua hợp lệ", () => {
+    expect(service.resolveEmulationFilePath("/upload/images/emulation/a.jpg")).toBe(join(root, "images", "emulation", "a.jpg"));
+    expect(service.resolveEmulationFilePath("/upload/emulation/b.pdf")).toBe(join(root, "emulation", "b.pdf"));
+  });
+
+  it("từ chối đường dẫn ngoài thư mục thi đua", () => {
+    expect(service.resolveEmulationFilePath(null)).toBeNull();
+    expect(service.resolveEmulationFilePath("/upload/images/keep.jpg")).toBeNull();
+    expect(service.resolveEmulationFilePath("/upload/emulation/../keep.pdf")).toBeNull();
+    expect(service.resolveEmulationFilePath("https://example.com/upload/emulation/b.pdf")).toBeNull();
+  });
 });

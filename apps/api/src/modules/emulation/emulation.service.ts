@@ -40,8 +40,11 @@ import {
   isReportFormat,
   renderEmulationReport,
   reportContentType,
+  type EmulationReportForm,
   type EmulationReportSource
 } from "./emulation-reports";
+import { buildDossierPdf, type DossierAttachment } from "./emulation-dossier-pdf";
+import archiver from "archiver";
 import type {
   AssignEmulationReviewerDto,
   CreateEmulationAwardBlockDto,
@@ -63,6 +66,42 @@ import type {
   UpdateEmulationSelfScoreDto,
   UpdateEmulationUpperStatusDto
 } from "./dto/emulation.dto";
+
+const DOSSIER_FORMS: EmulationReportForm[] = ["bien-ban", "bang-cham", "danh-sach", "bao-cao"];
+
+const SIGNED_DOSSIER_KINDS = [
+  { kind: "MEETING_MINUTES", label: "Biên bản họp đã ký số" },
+  { kind: "AWARD_LIST", label: "Danh sách khen thưởng đã ký số" },
+  { kind: "ACHIEVEMENT_REPORT", label: "Báo cáo thành tích đã ký số" }
+] as const;
+
+const ASSESSMENT_STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Chưa nộp",
+  SUBMITTED: "Đã nộp",
+  RETURNED: "Bị trả",
+  SCORED: "Đã chấm",
+  ACCEPTED: "Đã tiếp nhận"
+};
+
+const CLASSIFICATION_LABEL: Record<string, string> = {
+  TOT: "Hoàn thành tốt nhiệm vụ",
+  HOAN_THANH: "Hoàn thành nhiệm vụ",
+  KHONG: "Không hoàn thành nhiệm vụ"
+};
+
+function fileSlug(value: string): string {
+  return (
+    value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 60) || "don-vi"
+  );
+}
 
 const COUNTING = ["SUBMITTED", "RETURNED", "ELIGIBLE", "COUNCIL_PROPOSED", "APPROVED", "SUBMITTED_UPPER", "UPPER_AWARDED"];
 const nominationInclude = {
@@ -393,9 +432,102 @@ export class EmulationService {
     if (!isReportForm(form) || !isReportFormat(format)) {
       throw new BadRequestException("Biểu mẫu hoặc định dạng xuất không hợp lệ.");
     }
+    const { source } = await this.loadReportSource(id);
+    const report = buildEmulationReport(form, source);
+    return {
+      buffer: await renderEmulationReport(report, format),
+      fileName: `${report.fileBase}.${format}`,
+      contentType: reportContentType(format)
+    };
+  }
+
+  async exportDossierPdf(id: string): Promise<{ buffer: Buffer; fileName: string }> {
+    const { row, items, source } = await this.loadReportSource(id);
+    const forms = [];
+    for (const form of DOSSIER_FORMS) {
+      const report = buildEmulationReport(form, source);
+      forms.push({ title: report.title, pdf: await renderEmulationReport(report, "pdf") });
+    }
+    const attachment = (file: { fileUrl: string; fileName: string }, kind: "PDF" | "IMAGE"): DossierAttachment => ({
+      fileName: decodeUploadFileName(file.fileName),
+      path: this.uploads.resolveEmulationFilePath(file.fileUrl),
+      kind
+    });
+    const buffer = await buildDossierPdf({
+      campaignName: row.campaign.name,
+      year: row.campaign.year,
+      departmentName: row.department.name,
+      statusLabel: ASSESSMENT_STATUS_LABEL[row.status] ?? row.status,
+      selfTotal: source.selfTotal,
+      boardTotal: source.boardTotal,
+      classificationLabel: row.classification ? CLASSIFICATION_LABEL[row.classification] ?? row.classification : null,
+      generatedAt: new Date(),
+      forms,
+      signed: SIGNED_DOSSIER_KINDS.map(({ kind, label }) => ({
+        label,
+        files: row.dossierFiles
+          .filter((file) => file.kind === kind)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .map((file) => attachment(file, "PDF"))
+      })),
+      evidence: items.map((item) => {
+        const score = row.scores.find((entry) => entry.rubricItemId === item.id);
+        const files = [...(score?.evidence ?? [])].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+        return {
+          code: item.code,
+          title: item.title,
+          files: files.map((file) => attachment(file, file.kind === "IMAGE" ? "IMAGE" : "PDF"))
+        };
+      })
+    });
+    return { buffer, fileName: `ho-so-thi-dua-${fileSlug(row.department.name)}-${row.campaign.year}.pdf` };
+  }
+
+  /** Dựng lần lượt từng đơn vị và đẩy vào ZIP ngay để không giữ cả đợt trong bộ nhớ. */
+  async streamCampaignDossiers(campaignId: string, output: NodeJS.WritableStream): Promise<void> {
+    const campaign = await this.requireCampaign(campaignId);
+    const rows = await this.prisma.emulationDepartmentAssessment.findMany({
+      where: { campaignId },
+      include: { department: true }
+    });
+    rows.sort(
+      (a, b) => a.department.sortOrder - b.department.sortOrder || a.department.name.localeCompare(b.department.name, "vi")
+    );
+    const zip = archiver("zip", { zlib: { level: 6 } });
+    const finished = new Promise<void>((resolve, reject) => {
+      zip.on("error", reject);
+      output.on("error", reject);
+      output.on("finish", () => resolve());
+      output.on("close", () => resolve());
+    });
+    zip.pipe(output);
+    const width = String(rows.length).length;
+    for (const [index, row] of rows.entries()) {
+      if ((output as { destroyed?: boolean }).destroyed) break;
+      const prefix = String(index + 1).padStart(Math.max(2, width), "0");
+      const name = `${prefix}-${fileSlug(row.department.name)}.pdf`;
+      try {
+        const { buffer } = await this.exportDossierPdf(row.id);
+        zip.append(buffer, { name });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        zip.append(`Không xuất được hồ sơ ${row.department.name}: ${reason}\n`, { name: `${prefix}-${fileSlug(row.department.name)}-LOI.txt` });
+      }
+    }
+    if (rows.length === 0) zip.append(`Đợt ${campaign.name} chưa có hồ sơ công đoàn bộ phận nào.\n`, { name: "chua-co-ho-so.txt" });
+    await zip.finalize();
+    await finished;
+  }
+
+  async campaignDossiersFileName(campaignId: string): Promise<string> {
+    const campaign = await this.requireCampaign(campaignId);
+    return `ho-so-thi-dua-${campaign.year}.zip`;
+  }
+
+  private async loadReportSource(id: string) {
     const row = await this.prisma.emulationDepartmentAssessment.findUnique({
       where: { id },
-      include: { department: true, campaign: true, scores: { include: { evidence: true } } }
+      include: { department: true, campaign: true, scores: { include: { evidence: true } }, dossierFiles: true }
     });
     if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
     const items = leavesOf(await this.rubricItems(row.campaignId));
@@ -440,12 +572,7 @@ export class EmulationService {
         quotaExempt: entry.quotaExempt
       }))
     };
-    const report = buildEmulationReport(form, source);
-    return {
-      buffer: await renderEmulationReport(report, format),
-      fileName: `${report.fileBase}.${format}`,
-      contentType: reportContentType(format)
-    };
+    return { row, items, source };
   }
 
   async workspace(user: JwtAccessPayload, campaignId?: string, departmentId?: string) {

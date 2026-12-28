@@ -123,12 +123,11 @@ export class UploadsService {
   }
 
   /**
-   * Xóa tệp minh chứng thi đua khỏi ổ đĩa. Chỉ nhận URL do chính phân hệ này tạo ra
+   * Đường dẫn trên ổ đĩa của tệp thi đua. Chỉ nhận URL do chính phân hệ này tạo ra
    * (/upload/images/emulation/... hoặc /upload/emulation/...), tên tệp không chứa ký tự đường dẫn.
-   * Lỗi ổ đĩa không làm hỏng thao tác của người dùng nên chỉ ghi nhận, không ném ra.
    */
-  removeEmulationFile(url: string | null | undefined): boolean {
-    if (!url) return false;
+  resolveEmulationFilePath(url: string | null | undefined): string | null {
+    if (!url) return null;
     const imagePrefix = `/upload/images/${EMULATION_FILES_SUBDIR}/`;
     const filePrefix = `/upload/${EMULATION_FILES_SUBDIR}/`;
     let dir: string;
@@ -140,11 +139,18 @@ export class UploadsService {
       dir = join(this.uploadImagesDir, "..", EMULATION_FILES_SUBDIR);
       name = url.slice(filePrefix.length);
     } else {
-      return false;
+      return null;
     }
-    if (!name || name !== basename(name) || name.includes("..")) return false;
+    if (!name || name !== basename(name) || name.includes("..")) return null;
+    return join(dir, name);
+  }
+
+  /** Lỗi ổ đĩa không làm hỏng thao tác của người dùng nên chỉ ghi nhận, không ném ra. */
+  removeEmulationFile(url: string | null | undefined): boolean {
+    const path = this.resolveEmulationFilePath(url);
+    if (!path) return false;
     try {
-      rmSync(join(dir, name), { force: true });
+      rmSync(path, { force: true });
       return true;
     } catch {
       return false;

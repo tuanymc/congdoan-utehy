@@ -57,7 +57,7 @@ export function EmulationCampaignPage() {
   const [groupId, setGroupId] = useState("MISSING");
   const [scores, setScores] = useState<Record<string, { boardScore: string; boardNote: string }>>({});
   const [reportForm, setReportForm] = useState<ReportForm>("bang-cham");
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"report" | "dossier" | "zip" | null>(null);
 
   const load = useCallback(async () => {
     const data = await apiFetch<EmulationCampaignDetailDto>(`/admin/emulation/campaigns/${id}`);
@@ -122,26 +122,42 @@ export function EmulationCampaignPage() {
     }
   }
 
-  async function downloadReport(format: "docx" | "xlsx" | "pdf") {
-    if (!assessment) {
-      pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
-      return;
-    }
-    setExporting(true);
+  async function download(kind: "report" | "dossier" | "zip", path: string, success: string) {
+    setExporting(kind);
     try {
-      const { blob, fileName } = await apiFetchBlob(`/admin/emulation/assessments/${assessment.id}/exports/${reportForm}/${format}`);
+      const { blob, fileName } = await apiFetchBlob(path);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       link.download = fileName;
       link.click();
       URL.revokeObjectURL(url);
-      pushToast({ variant: "success", message: "Đã xuất báo cáo." });
+      pushToast({ variant: "success", message: success });
     } catch (err) {
-      pushToast({ variant: "error", message: err instanceof Error ? err.message : "Không xuất được báo cáo." });
+      pushToast({ variant: "error", message: err instanceof Error ? err.message : "Không xuất được tệp." });
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
+  }
+
+  function downloadReport(format: "docx" | "xlsx" | "pdf") {
+    if (!assessment) {
+      pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
+      return;
+    }
+    void download("report", `/admin/emulation/assessments/${assessment.id}/exports/${reportForm}/${format}`, "Đã xuất báo cáo.");
+  }
+
+  function downloadDossier() {
+    if (!assessment) {
+      pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
+      return;
+    }
+    void download("dossier", `/admin/emulation/assessments/${assessment.id}/dossier-pdf`, "Đã xuất hồ sơ thi đua.");
+  }
+
+  function downloadAllDossiers() {
+    void download("zip", `/admin/emulation/campaigns/${id}/dossiers-zip`, "Đã xuất tất cả hồ sơ thi đua.");
   }
 
   if (!detail) return <p className="text-muted-foreground">{error ?? "Đang tải..."}</p>;
@@ -263,9 +279,22 @@ export function EmulationCampaignPage() {
                     </select>
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("docx")}>Word</Button>
-                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("xlsx")}>Excel</Button>
-                    <Button size="sm" variant="outline" disabled={exporting || !assessment} onClick={() => void downloadReport("pdf")}>PDF</Button>
+                    <Button size="sm" variant="outline" disabled={exporting !== null || !assessment} onClick={() => downloadReport("docx")}>Word</Button>
+                    <Button size="sm" variant="outline" disabled={exporting !== null || !assessment} onClick={() => downloadReport("xlsx")}>Excel</Button>
+                    <Button size="sm" variant="outline" disabled={exporting !== null || !assessment} onClick={() => downloadReport("pdf")}>PDF</Button>
+                  </div>
+                  <div className="flex flex-col gap-2 border-t pt-2">
+                    <p className="text-xs text-muted-foreground">
+                      Hồ sơ đầy đủ gồm bìa, mục lục, 4 biểu mẫu, hồ sơ ký số và minh chứng theo tiêu chí trong một tệp PDF.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" disabled={exporting !== null || !assessment} onClick={downloadDossier}>
+                        {exporting === "dossier" ? "Đang tạo..." : "Hồ sơ đầy đủ (PDF)"}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={exporting !== null || detail.assessments.every((row) => !row.id)} onClick={downloadAllDossiers}>
+                        {exporting === "zip" ? "Đang tạo..." : "Xuất tất cả hồ sơ (ZIP)"}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>

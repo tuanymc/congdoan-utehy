@@ -110,6 +110,33 @@ export class AdminEmulationController {
     return new StreamableFile(file.buffer);
   }
 
+  @RequirePermissions("emulation:view")
+  @Get("assessments/:id/dossier-pdf")
+  async exportDossier(@Param("id") id: string, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const file = await this.emulation.exportDossierPdf(id);
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${file.fileName}"`
+    });
+    return new StreamableFile(file.buffer);
+  }
+
+  @RequirePermissions("emulation:view")
+  @Get("campaigns/:id/dossiers-zip")
+  async exportCampaignDossiers(@Param("id") id: string, @Res() res: Response): Promise<void> {
+    const fileName = await this.emulation.campaignDossiersFileName(id);
+    res.set({
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="${fileName}"`
+    });
+    try {
+      await this.emulation.streamCampaignDossiers(id, res);
+    } catch {
+      if (!res.headersSent) res.status(500).json({ message: "Không tạo được tệp ZIP hồ sơ." });
+      else res.destroy();
+    }
+  }
+
   @RequirePermissions("emulation:approve")
   @Patch("assessments/:id/scores/:itemId")
   boardScore(

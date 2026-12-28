@@ -264,7 +264,7 @@ function cell(text: string, bold: boolean): TableCell {
   });
 }
 
-function renderPdf(report: EmulationReportDocument): Promise<Buffer> {
+export function pdfFonts(): { regular: string; bold: string } {
   const regular = firstExistingFont(["C:\\Windows\\Fonts\\times.ttf", "C:\\Windows\\Fonts\\arial.ttf"]);
   const bold = firstExistingFont([
     "C:\\Windows\\Fonts\\timesbd.ttf",
@@ -274,6 +274,11 @@ function renderPdf(report: EmulationReportDocument): Promise<Buffer> {
   if (!regular || !bold) {
     throw new BadRequestException("Máy chủ chưa có font Times New Roman hoặc Arial để xuất PDF tiếng Việt.");
   }
+  return { regular, bold };
+}
+
+function renderPdf(report: EmulationReportDocument): Promise<Buffer> {
+  const { regular, bold } = pdfFonts();
   const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
   const chunks: Buffer[] = [];
   doc.on("data", (chunk: Buffer) => chunks.push(chunk));
