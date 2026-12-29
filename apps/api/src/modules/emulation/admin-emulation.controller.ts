@@ -172,6 +172,12 @@ export class AdminEmulationController {
     return this.emulation.reopenAssessment(id, dto);
   }
 
+  @RequirePermissions("emulation:approve")
+  @Post("campaigns/:id/reopen")
+  reopenCampaign(@Param("id") id: string, @Body() dto: ReopenEmulationAssessmentDto) {
+    return this.emulation.reopenCampaignAssessments(id, dto);
+  }
+
   @RequirePermissions("emulation:create")
   @Post("campaigns/:id/nominations")
   nominate(@Param("id") id: string, @Body() dto: CreateEmulationNominationDto) {

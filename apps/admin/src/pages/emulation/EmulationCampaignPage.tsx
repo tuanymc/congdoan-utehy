@@ -335,14 +335,18 @@ export function EmulationCampaignPage() {
                           }
                         }}>Mở khóa</Button>
                       ) : null}
-                      {assessment.status !== "DRAFT" ? (
-                        <Button size="sm" variant="outline" onClick={() => {
-                          const until = promptExtension();
-                          if (!until) return;
-                          if (!window.confirm(`Gia hạn đến ${until.label}? Công đoàn bộ phận sửa và nộp lại được. Điểm ban chấm hiện tại sẽ bị xóa để chấm lại sau khi nộp.`)) return;
-                          void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: until.iso } }), "Đã gia hạn nộp hồ sơ.");
-                        }}>Gia hạn nộp</Button>
-                      ) : null}
+                      <Button size="sm" variant="outline" onClick={() => {
+                        const until = promptExtension();
+                        if (!until) return;
+                        if (!window.confirm(`Gia hạn đến ${until.label} cho công đoàn đang chọn? Đơn vị sửa và nộp lại được. Điểm ban chấm được giữ nguyên.`)) return;
+                        void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: until.iso } }), "Đã gia hạn cho công đoàn đang chọn.");
+                      }}>Gia hạn đơn vị này</Button>
+                      <Button size="sm" variant="outline" onClick={() => {
+                        const until = promptExtension();
+                        if (!until) return;
+                        if (!window.confirm(`Gia hạn đến ${until.label} cho tất cả công đoàn bộ phận? Các đơn vị sửa và nộp lại được. Điểm ban chấm được giữ nguyên.`)) return;
+                        void run(() => apiFetch(`/admin/emulation/campaigns/${id}/reopen`, { method: "POST", body: { reopenedUntil: until.iso } }), "Đã gia hạn cho tất cả công đoàn bộ phận.");
+                      }}>Gia hạn tất cả</Button>
                     </div>
                   ) : null}
                 </div>

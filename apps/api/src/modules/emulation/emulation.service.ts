@@ -823,24 +823,58 @@ export class EmulationService {
     return this.getAssessment(id);
   }
 
-  /** Gia hạn để công đoàn bộ phận sửa và nộp lại. Điểm ban chấm được xóa vì hồ sơ sẽ được nộp lại và chấm lại. */
+  /**
+   * Gia hạn để công đoàn bộ phận sửa và nộp lại đến `until`. Điểm ban chấm giữ nguyên; hồ sơ đã nộp,
+   * đã chấm hoặc đã khóa chuyển về nháp để đơn vị sửa được. Đợt đã đóng được mở lại vì hệ thống chỉ
+   * nhận hồ sơ khi đợt đang mở.
+   */
   async reopenAssessment(id: string, dto: ReopenEmulationAssessmentDto) {
     const row = await this.prisma.emulationDepartmentAssessment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
-    if (row.status === "DRAFT") throw new BadRequestException("Đơn vị chưa nộp hồ sơ.");
-    const until = new Date(dto.reopenedUntil);
-    if (!(until.getTime() > Date.now())) throw new BadRequestException("Thời hạn gia hạn phải sau thời điểm hiện tại.");
-    await this.prisma.$transaction([
-      this.prisma.emulationAssessmentScore.updateMany({
-        where: { assessmentId: id },
-        data: { boardScore: null, boardNote: null, boardScoredByUserId: null, boardScoredAt: null }
-      }),
-      this.prisma.emulationDepartmentAssessment.update({
-        where: { id },
-        data: { status: "DRAFT", reopenedUntil: until, returnedReason: null, boardTotal: null, classification: null }
-      })
-    ]);
+    const until = this.futureDeadline(dto.reopenedUntil);
+    await this.reopenCampaignIfClosed(row.campaignId);
+    await this.prisma.emulationDepartmentAssessment.update({ where: { id }, data: this.reopenData(row.status, until) });
     return this.getAssessment(id);
+  }
+
+  /** Gia hạn cho mọi công đoàn bộ phận của đợt, kể cả đơn vị chưa mở phiếu. */
+  async reopenCampaignAssessments(campaignId: string, dto: ReopenEmulationAssessmentDto) {
+    await this.requireCampaign(campaignId);
+    const until = this.futureDeadline(dto.reopenedUntil);
+    await this.reopenCampaignIfClosed(campaignId);
+    const departments = await this.prisma.unionDepartment.findMany({ select: { id: true } });
+    const existing = await this.prisma.emulationDepartmentAssessment.findMany({ where: { campaignId } });
+    const byDepartment = new Map(existing.map((row) => [row.departmentId, row]));
+    for (const department of departments) {
+      const row = byDepartment.get(department.id);
+      if (row) {
+        await this.prisma.emulationDepartmentAssessment.update({ where: { id: row.id }, data: this.reopenData(row.status, until) });
+      } else {
+        await this.prisma.emulationDepartmentAssessment.create({
+          data: { campaignId, departmentId: department.id, reopenedUntil: until }
+        });
+      }
+    }
+    return { count: departments.length, reopenedUntil: until.toISOString() };
+  }
+
+  private futureDeadline(value: string): Date {
+    const until = new Date(value);
+    if (!(until.getTime() > Date.now())) throw new BadRequestException("Thời hạn gia hạn phải sau thời điểm hiện tại.");
+    return until;
+  }
+
+  private async reopenCampaignIfClosed(campaignId: string) {
+    const campaign = await this.requireCampaign(campaignId);
+    if (campaign.status === "FINALIZED") throw new BadRequestException("Đợt đã chốt, không gia hạn được.");
+    if (campaign.status !== "OPEN") {
+      await this.prisma.emulationCampaign.update({ where: { id: campaignId }, data: { status: "OPEN" } });
+    }
+  }
+
+  private reopenData(status: string, until: Date) {
+    if (status === "DRAFT" || status === "RETURNED") return { reopenedUntil: until };
+    return { status: "DRAFT", reopenedUntil: until, returnedReason: null };
   }
 
   async createNomination(user: JwtAccessPayload | null, campaignId: string, dto: CreateEmulationNominationDto, departmentId?: string) {
