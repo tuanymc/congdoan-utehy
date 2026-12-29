@@ -161,6 +161,12 @@ export class AdminEmulationController {
   }
 
   @RequirePermissions("emulation:approve")
+  @Post("assessments/:id/unlock")
+  unlock(@Param("id") id: string) {
+    return this.emulation.unlockAssessment(id);
+  }
+
+  @RequirePermissions("emulation:approve")
   @Post("assessments/:id/reopen")
   reopen(@Param("id") id: string, @Body() dto: ReopenEmulationAssessmentDto) {
     return this.emulation.reopenAssessment(id, dto);

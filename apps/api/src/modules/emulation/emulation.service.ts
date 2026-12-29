@@ -80,7 +80,7 @@ const ASSESSMENT_STATUS_LABEL: Record<string, string> = {
   SUBMITTED: "Đã nộp",
   RETURNED: "Bị trả",
   SCORED: "Đã chấm",
-  ACCEPTED: "Đã tiếp nhận"
+  ACCEPTED: "Đã khóa"
 };
 
 const CLASSIFICATION_LABEL: Record<string, string> = {
@@ -649,8 +649,11 @@ export class EmulationService {
   async updateBoardScore(user: JwtAccessPayload, assessmentId: string, itemId: string, dto: UpdateEmulationBoardScoreDto) {
     const assessment = await this.prisma.emulationDepartmentAssessment.findUnique({ where: { id: assessmentId } });
     if (!assessment) throw new NotFoundException("Không tìm thấy phiếu chấm.");
+    if (assessment.status === "ACCEPTED") {
+      throw new BadRequestException("Hồ sơ đã khóa. Bấm Mở khóa nếu cần sửa điểm.");
+    }
     if (!["SUBMITTED", "RETURNED", "SCORED"].includes(assessment.status)) {
-      throw new BadRequestException("Chỉ chấm lại được hồ sơ đã nộp.");
+      throw new BadRequestException("Chỉ chấm được hồ sơ đã nộp.");
     }
     const item = await this.leafItem(assessment.campaignId, itemId);
     await this.assertReviewer(user, assessment.campaignId, item.parentId ?? item.id);
@@ -803,16 +806,40 @@ export class EmulationService {
 
   async acceptAssessment(id: string) {
     const row = await this.prisma.emulationDepartmentAssessment.findUnique({ where: { id } });
-    if (!row || row.status !== "SCORED") throw new BadRequestException("Chỉ tiếp nhận hồ sơ đã được ban chấm chấm đủ.");
+    if (!row || row.status !== "SCORED") throw new BadRequestException("Chỉ khóa được hồ sơ đã được ban chấm chấm đủ.");
     await this.prisma.emulationDepartmentAssessment.update({ where: { id }, data: { status: "ACCEPTED" } });
     return this.getAssessment(id);
   }
 
-  async reopenAssessment(id: string, dto: ReopenEmulationAssessmentDto) {
+  /** Mở khóa để ban chấm sửa lại điểm; điểm đã chấm và hồ sơ đơn vị giữ nguyên. */
+  async unlockAssessment(id: string) {
+    const row = await this.prisma.emulationDepartmentAssessment.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
+    if (row.status !== "ACCEPTED") throw new BadRequestException("Hồ sơ chưa khóa.");
     await this.prisma.emulationDepartmentAssessment.update({
       where: { id },
-      data: { status: "DRAFT", reopenedUntil: new Date(dto.reopenedUntil), returnedReason: null }
+      data: { status: row.boardTotal == null ? "SUBMITTED" : "SCORED" }
     });
+    return this.getAssessment(id);
+  }
+
+  /** Gia hạn để công đoàn bộ phận sửa và nộp lại. Điểm ban chấm được xóa vì hồ sơ sẽ được nộp lại và chấm lại. */
+  async reopenAssessment(id: string, dto: ReopenEmulationAssessmentDto) {
+    const row = await this.prisma.emulationDepartmentAssessment.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException("Không tìm thấy phiếu chấm.");
+    if (row.status === "DRAFT") throw new BadRequestException("Đơn vị chưa nộp hồ sơ.");
+    const until = new Date(dto.reopenedUntil);
+    if (!(until.getTime() > Date.now())) throw new BadRequestException("Thời hạn gia hạn phải sau thời điểm hiện tại.");
+    await this.prisma.$transaction([
+      this.prisma.emulationAssessmentScore.updateMany({
+        where: { assessmentId: id },
+        data: { boardScore: null, boardNote: null, boardScoredByUserId: null, boardScoredAt: null }
+      }),
+      this.prisma.emulationDepartmentAssessment.update({
+        where: { id },
+        data: { status: "DRAFT", reopenedUntil: until, returnedReason: null, boardTotal: null, classification: null }
+      })
+    ]);
     return this.getAssessment(id);
   }
 

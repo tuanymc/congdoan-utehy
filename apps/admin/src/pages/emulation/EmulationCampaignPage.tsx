@@ -20,7 +20,7 @@ const STATUS_LABEL: Record<string, string> = {
   SUBMITTED: "Đã nộp",
   RETURNED: "Bị trả",
   SCORED: "Đã chấm",
-  ACCEPTED: "Đã tiếp nhận",
+  ACCEPTED: "Đã khóa",
   ELIGIBLE: "Đủ điều kiện",
   INELIGIBLE: "Chưa đủ điều kiện",
   COUNCIL_PROPOSED: "Hội đồng đề nghị",
@@ -282,7 +282,7 @@ export function EmulationCampaignPage() {
                       <select className={selectClass} value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
                         {detail.assessments.map((row) => (
                           <option key={row.departmentId} value={row.departmentId}>
-                            {row.departmentName} — {row.status ? STATUS_LABEL[row.status] : "Chưa mở phiếu"}
+                            {row.departmentName} — {row.status ? assessmentStatusLabel(row.status) : "Chưa mở phiếu"}
                           </option>
                         ))}
                       </select>
@@ -298,21 +298,51 @@ export function EmulationCampaignPage() {
                     </label>
                   </div>
                   {assessment ? (
-                    assessment.returnedReason ? <p className="text-sm">Trả hồ sơ: {assessment.returnedReason}</p> : null
+                    <>
+                      <p className="text-sm">
+                        Trạng thái hồ sơ: <span className="font-medium">{assessmentStatusLabel(assessment.status)}</span>
+                        {assessment.reopenedUntil && new Date(assessment.reopenedUntil) > new Date()
+                          ? `. Được nộp đến ${formatWhen(assessment.reopenedUntil)}`
+                          : ""}
+                      </p>
+                      {assessment.returnedReason ? <p className="text-sm">Trả hồ sơ: {assessment.returnedReason}</p> : null}
+                      {assessment.status === "ACCEPTED" ? (
+                        <p className="text-sm text-muted-foreground">Hồ sơ đã khóa, điểm ban chấm không sửa được. Bấm Mở khóa nếu cần sửa điểm.</p>
+                      ) : null}
+                    </>
                   ) : (
                     <p className="text-sm text-muted-foreground">Đơn vị chưa mở phiếu chấm.</p>
                   )}
                   {assessment ? (
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" onClick={() => {
-                        const reason = window.prompt("Lý do trả hồ sơ");
-                        if (reason) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/return`, { method: "POST", body: { reason } }));
-                      }}>Trả hồ sơ</Button>
-                      <Button size="sm" onClick={() => void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/accept`, { method: "POST" }))}>Tiếp nhận</Button>
-                      <Button size="sm" variant="outline" onClick={() => {
-                        const reopenedUntil = window.prompt("Mở lại đến ngày (YYYY-MM-DD)");
-                        if (reopenedUntil) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: new Date(reopenedUntil).toISOString() } }));
-                      }}>Mở lại sau hạn</Button>
+                      {["SUBMITTED", "SCORED"].includes(assessment.status) ? (
+                        <Button size="sm" variant="outline" onClick={() => {
+                          const reason = window.prompt("Lý do trả hồ sơ");
+                          if (reason) void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/return`, { method: "POST", body: { reason } }), "Đã trả hồ sơ.");
+                        }}>Trả hồ sơ</Button>
+                      ) : null}
+                      {assessment.status === "SCORED" ? (
+                        <Button size="sm" onClick={() => {
+                          if (window.confirm("Khóa hồ sơ? Sau khi khóa, điểm ban chấm không sửa được cho đến khi mở khóa.")) {
+                            void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/accept`, { method: "POST" }), "Đã khóa hồ sơ.");
+                          }
+                        }}>Khóa hồ sơ</Button>
+                      ) : null}
+                      {assessment.status === "ACCEPTED" ? (
+                        <Button size="sm" onClick={() => {
+                          if (window.confirm("Mở khóa hồ sơ để ban chấm sửa lại điểm? Điểm đã chấm được giữ nguyên.")) {
+                            void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/unlock`, { method: "POST" }), "Đã mở khóa hồ sơ.");
+                          }
+                        }}>Mở khóa</Button>
+                      ) : null}
+                      {assessment.status !== "DRAFT" ? (
+                        <Button size="sm" variant="outline" onClick={() => {
+                          const until = promptExtension();
+                          if (!until) return;
+                          if (!window.confirm(`Gia hạn đến ${until.label}? Công đoàn bộ phận sửa và nộp lại được. Điểm ban chấm hiện tại sẽ bị xóa để chấm lại sau khi nộp.`)) return;
+                          void run(() => apiFetch(`/admin/emulation/assessments/${assessment.id}/reopen`, { method: "POST", body: { reopenedUntil: until.iso } }), "Đã gia hạn nộp hồ sơ.");
+                        }}>Gia hạn nộp</Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -378,7 +408,7 @@ export function EmulationCampaignPage() {
                       </p>
                     </div>
                   ) : null}
-                  {totals.unsaved > 0 ? (
+                  {totals.unsaved > 0 && canScore(assessment.status) ? (
                     <p className="ml-auto rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
                       {totals.unsaved} tiêu chí chưa lưu điểm, bấm Lưu ở từng dòng
                     </p>
@@ -401,9 +431,10 @@ export function EmulationCampaignPage() {
                     };
                   })
                 }
-                onSave={(itemId) =>
-                  assessment
-                    ? run(async () => {
+                onSave={
+                  assessment && canScore(assessment.status)
+                    ? (itemId) =>
+                        run(async () => {
                         const draft = drafts[itemId] ?? { boardScore: "", boardNote: "" };
                         await apiFetch(`/admin/emulation/assessments/${assessment.id}/scores/${itemId}`, {
                           method: "PATCH",
@@ -440,6 +471,38 @@ const TAB_LABEL: Record<Tab, string> = {
   upper: "Trình cấp trên",
   history: "Thành tích và chặn"
 };
+
+function canScore(status: string): boolean {
+  return ["SUBMITTED", "RETURNED", "SCORED"].includes(status);
+}
+
+function assessmentStatusLabel(status: string): string {
+  return STATUS_LABEL[status] ?? status;
+}
+
+function promptExtension(): { iso: string; label: string } | null {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const suggestion = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} 23:59`;
+  const typed = window.prompt("Gia hạn nộp đến (YYYY-MM-DD HH:mm, giờ Việt Nam)", suggestion);
+  if (!typed) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(typed.trim());
+  if (!match) {
+    pushToast({ variant: "error", message: "Thời hạn không đúng dạng YYYY-MM-DD HH:mm." });
+    return null;
+  }
+  const [, year, month, day, hour = "23", minute = "59"] = match;
+  const date = new Date(`${year}-${month}-${day}T${hour}:${minute}:00+07:00`);
+  if (Number.isNaN(date.getTime())) {
+    pushToast({ variant: "error", message: "Thời hạn không hợp lệ." });
+    return null;
+  }
+  if (date.getTime() <= Date.now()) {
+    pushToast({ variant: "error", message: "Thời hạn gia hạn phải sau thời điểm hiện tại." });
+    return null;
+  }
+  return { iso: date.toISOString(), label: `${hour}:${minute} ngày ${day}/${month}/${year}` };
+}
 
 function draftSavedMessage(boardScore: string | undefined): string {
   if (!boardScore) return "Đã lưu ghi chú ban chấm.";
@@ -738,7 +801,11 @@ function ScoreTable({
                 </td>
                 <td className="p-2 text-center">{score?.selfScore ?? "—"}</td>
                 <td className="p-2">
-                  <input className="w-20 rounded-md border px-2 py-1" value={draft.boardScore} onChange={(event) => onChange(item.id, { boardScore: event.target.value })} />
+                  {onSave ? (
+                    <input className="w-20 rounded-md border px-2 py-1" value={draft.boardScore} onChange={(event) => onChange(item.id, { boardScore: event.target.value })} />
+                  ) : (
+                    <p className="text-center">{score?.boardScore ?? "—"}</p>
+                  )}
                 </td>
                 <td className="p-2">{images.length ? images.map((file) => <a key={file.id} className="block text-primary" href={file.fileUrl} target="_blank" rel="noreferrer">Xem</a>) : "Thiếu"}</td>
                 <td className="p-2">
@@ -751,8 +818,14 @@ function ScoreTable({
                     : "Thiếu"}
                 </td>
                 <td className="p-2">
-                  <textarea className="w-full rounded-md border px-2 py-1" rows={2} value={draft.boardNote} onChange={(event) => onChange(item.id, { boardNote: event.target.value })} />
-                  {onSave ? <Button size="sm" className="mt-1" onClick={() => onSave(item.id)}>Lưu</Button> : null}
+                  {onSave ? (
+                    <>
+                      <textarea className="w-full rounded-md border px-2 py-1" rows={2} value={draft.boardNote} onChange={(event) => onChange(item.id, { boardNote: event.target.value })} />
+                      <Button size="sm" className="mt-1" onClick={() => onSave(item.id)}>Lưu</Button>
+                    </>
+                  ) : (
+                    <p className="text-muted-foreground">{score?.boardNote || "—"}</p>
+                  )}
                 </td>
               </tr>
             );
