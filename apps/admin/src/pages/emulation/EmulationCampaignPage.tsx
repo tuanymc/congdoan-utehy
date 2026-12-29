@@ -122,18 +122,29 @@ export function EmulationCampaignPage() {
     }
   }
 
-  async function download(kind: "report" | "dossier" | "zip", path: string, success: string) {
+  /** PDF mở thẳng trong tab mới để xem; Word, Excel và ZIP vẫn tải về máy. Tab phải mở ngay lúc bấm, trước khi chờ máy chủ, nếu không trình duyệt sẽ chặn. */
+  async function download(kind: "report" | "dossier" | "zip", path: string, success: string, view = false) {
+    const viewer = view ? window.open("", "_blank") : null;
+    if (viewer) {
+      viewer.opener = null;
+      viewer.document.write("<p style='font-family:sans-serif;padding:16px'>Đang tạo PDF, vui lòng chờ...</p>");
+    }
     setExporting(kind);
     try {
       const { blob, fileName } = await apiFetchBlob(path);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      link.click();
-      URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(view ? new Blob([blob], { type: "application/pdf" }) : blob);
+      if (view && viewer) {
+        viewer.location.href = url;
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        link.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       pushToast({ variant: "success", message: success });
     } catch (err) {
+      viewer?.close();
       pushToast({ variant: "error", message: err instanceof Error ? err.message : "Không xuất được tệp." });
     } finally {
       setExporting(null);
@@ -145,7 +156,7 @@ export function EmulationCampaignPage() {
       pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
       return;
     }
-    void download("report", `/admin/emulation/assessments/${assessment.id}/exports/${reportForm}/${format}`, "Đã xuất báo cáo.");
+    void download("report", `/admin/emulation/assessments/${assessment.id}/exports/${reportForm}/${format}`, format === "pdf" ? "Đã mở báo cáo PDF." : "Đã xuất báo cáo.", format === "pdf");
   }
 
   function downloadDossier() {
@@ -153,7 +164,7 @@ export function EmulationCampaignPage() {
       pushToast({ variant: "error", message: "Đơn vị chưa mở phiếu chấm." });
       return;
     }
-    void download("dossier", `/admin/emulation/assessments/${assessment.id}/dossier-pdf`, "Đã xuất hồ sơ thi đua.");
+    void download("dossier", `/admin/emulation/assessments/${assessment.id}/dossier-pdf`, "Đã mở hồ sơ thi đua.", true);
   }
 
   function downloadAllDossiers() {
@@ -438,24 +449,6 @@ function draftSavedMessage(boardScore: string | undefined): string {
 function formatWhen(value: string | null): string {
   if (!value) return "chưa đặt";
   return new Date(value).toLocaleString("vi-VN");
-}
-
-/** Tải tệp về máy thay vì để trình duyệt mở PDF trong tab mới. Cùng tên miền nên fetch không cần đăng nhập. */
-async function downloadUpload(url: string, fileName: string) {
-  try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(String(response.status));
-    const objectUrl = URL.createObjectURL(await response.blob());
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = fileName || url.split("/").pop() || "tep";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-  } catch {
-    pushToast({ variant: "error", message: `Không tải được tệp ${fileName}.` });
-  }
 }
 
 function parseScore(value: string | undefined): number | null {
@@ -751,15 +744,9 @@ function ScoreTable({
                 <td className="p-2">
                   {pdfs.length
                     ? pdfs.map((file, index) => (
-                        <button
-                          key={file.id}
-                          type="button"
-                          className="block text-left text-primary hover:underline"
-                          title={`Tải ${file.fileName}`}
-                          onClick={() => void downloadUpload(file.fileUrl, file.fileName)}
-                        >
-                          {pdfs.length > 1 ? `Tải PDF ${index + 1}` : "Tải PDF"}
-                        </button>
+                        <a key={file.id} className="block text-primary hover:underline" href={file.fileUrl} target="_blank" rel="noreferrer" title={file.fileName}>
+                          {pdfs.length > 1 ? `Xem PDF ${index + 1}` : "Xem PDF"}
+                        </a>
                       ))
                     : "Thiếu"}
                 </td>
