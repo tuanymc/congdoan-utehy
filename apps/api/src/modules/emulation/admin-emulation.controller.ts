@@ -7,7 +7,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { PermissionsGuard } from "../../common/guards/permissions.guard";
 import { RequirePermissions } from "../../common/decorators/roles.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
-import { UploadsService, type UploadedDocumentFile } from "../uploads/uploads.service";
+import { MAX_EMULATION_DOCUMENT_SIZE_BYTES, UploadsService, type UploadedDocumentFile } from "../uploads/uploads.service";
 import { EmulationService } from "./emulation.service";
 import {
   AssignEmulationReviewerDto,
@@ -227,7 +227,7 @@ export class AdminEmulationController {
   }
 
   @RequirePermissions("emulation:update")
-  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 25 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_EMULATION_DOCUMENT_SIZE_BYTES } }))
   @Post("upper-submissions/:id/files")
   async upperFile(@Param("id") id: string, @UploadedFile() file: UploadedDocumentFile | undefined) {
     const saved = this.uploads.saveEmulationDocument(file);
@@ -271,7 +271,7 @@ export class AdminEmulationController {
   }
 
   @RequirePermissions("emulation:update")
-  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 25 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_EMULATION_DOCUMENT_SIZE_BYTES } }))
   @Post("uploads")
   upload(@UploadedFile() file: UploadedDocumentFile | undefined) {
     return this.uploads.saveEmulationDocument(file);

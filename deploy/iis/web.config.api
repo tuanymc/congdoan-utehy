@@ -44,7 +44,8 @@
     <!-- Giới hạn kích thước request body cho upload file (điều chỉnh theo nhu cầu, đơn vị byte). -->
     <security>
       <requestFiltering>
-        <requestLimits maxAllowedContentLength="52428800" />
+        <!-- 110MB: PDF thi đua tối đa 100MB, cộng phần đầu multipart. IIS mặc định chỉ 28.6MB. -->
+        <requestLimits maxAllowedContentLength="115343360" />
       </requestFiltering>
     </security>
   </system.webServer>

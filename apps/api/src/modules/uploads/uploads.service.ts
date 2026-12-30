@@ -18,6 +18,8 @@ export type UploadedDocumentFile = UploadedImageFile;
 
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE_BYTES = 25 * 1024 * 1024;
+/** PDF minh chứng và hồ sơ ký số thi đua. Phải khớp giới hạn multer ở controller và IIS requestLimits. */
+export const MAX_EMULATION_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024;
 
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
@@ -111,8 +113,8 @@ export class UploadsService {
     if (file.mimetype !== "application/pdf" && originalExt !== ".pdf") {
       throw new BadRequestException("Hồ sơ thi đua chỉ nhận file PDF.");
     }
-    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
-      throw new BadRequestException(`File vượt quá giới hạn ${MAX_DOCUMENT_SIZE_BYTES / (1024 * 1024)}MB.`);
+    if (file.size > MAX_EMULATION_DOCUMENT_SIZE_BYTES) {
+      throw new BadRequestException(`File vượt quá giới hạn ${MAX_EMULATION_DOCUMENT_SIZE_BYTES / (1024 * 1024)}MB.`);
     }
     const baseName = sanitizeFileNameForDisk(file.originalname.replace(/\.[^.]+$/, ""));
     const diskName = `${randomUUID()}-${baseName}.pdf`;

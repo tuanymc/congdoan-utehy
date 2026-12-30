@@ -4,7 +4,7 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { JwtAccessPayload } from "@congdoan/types";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
-import { UploadsService, type UploadedDocumentFile, type UploadedImageFile } from "../uploads/uploads.service";
+import { MAX_EMULATION_DOCUMENT_SIZE_BYTES, UploadsService, type UploadedDocumentFile, type UploadedImageFile } from "../uploads/uploads.service";
 import { EmulationService } from "./emulation.service";
 import {
   CreateEmulationNominationDto,
@@ -52,7 +52,7 @@ export class MeEmulationController {
   }
 
   @Post("assessments/:id/scores/:itemId/evidence")
-  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 25 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_EMULATION_DOCUMENT_SIZE_BYTES } }))
   async evidence(
     @CurrentUser() user: JwtAccessPayload,
     @Param("id") id: string,
@@ -71,7 +71,7 @@ export class MeEmulationController {
   }
 
   @Post("assessments/:id/dossier")
-  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 25 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_EMULATION_DOCUMENT_SIZE_BYTES } }))
   async dossier(
     @CurrentUser() user: JwtAccessPayload,
     @Param("id") id: string,
